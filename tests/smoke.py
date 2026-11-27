@@ -1,0 +1,118 @@
+"""Run the real CLI end to end against synthetic media."""
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile
+
+from PIL import Image
+
+
+def cli(*args, ok=True):
+    completed = subprocess.run([sys.executable, "-X", "utf8", "-m", "auto_cut", *map(str, args)],
+                               capture_output=True, encoding="utf-8")
+    if (completed.returncode == 0) != ok:
+        raise AssertionError((args, completed.returncode, completed.stdout, completed.stderr))
+    return json.loads(completed.stdout) if ok else completed.stderr
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def test(root):
+    cli("doctor")
+    raw = root / "原片"
+    raw.mkdir()
+    video = raw / "样板.mp4"
+    voice = root / "voice.wav"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    "testsrc2=size=360x640:rate=25:duration=4", "-c:v", "mpeg4", str(video)], check=True)
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=400:duration=2", "-c:a", "pcm_s16le", str(voice)], check=True)
+    shutil.copyfile(video, raw / "样板副本.mp4")
+    original = video.read_bytes()
+    batch = root / "初检"
+    cli("scan", raw, "--output", batch)
+    inventory = batch / "inventory.json"
+    asset, = read(inventory)["assets"]
+    assert asset["display_orientation"] == "portrait" and len(asset["aliases"]) == 1
+    assert "already exists" in cli("scan", raw, "--output", batch, ok=False)
+
+    source = Path(asset["source_path"])
+    cli("sample", source, "--output", batch / "证据", "--start", 0.3, "--end", 2.7,
+        "--times", 0.4, 1.2, 2.6, "--native", "--scene-threshold", 0.4)
+    evidence = read(batch / "证据" / "evidence.json")
+    assert len(evidence["frames"]) == 3 and evidence["status"] == "sampled"
+    with Image.open(batch / "证据" / evidence["frames"][0]["frame"]) as frame:
+        assert frame.size == (360, 640)
+    assert (batch / "证据" / evidence["contact_sheet"]).is_file()
+
+    project = root / "项目"
+    project.mkdir()
+    current = project / "工作台导入"
+    reviews = batch / "reviews.json"
+    shots = batch / "shots.json"
+    decisions = batch / "decisions.json"
+    aid = asset["asset_id"]
+    cli("export", "--inventory", inventory, "--reviews", batch / "reviews.template.json",
+        "--output", current, "--project-type", "launch", ok=False)
+    assert not current.exists()
+    save(reviews, [{"asset_id": aid, "description": "合成色块", "inspection_status": "inspected",
+                    "sample_seconds": [frame["requested_seconds"] for frame in evidence["frames"]],
+                    "contact_sheet": "证据/contact-sheet.jpg"}])
+    common = {"asset_id": aid, "description": "合成色块", "duty": "样板外观",
+              "review_status": "approved", "review_method": "已核区间", "limits": "测试画面"}
+    save(shots, [{**common, "shot_id": "S01", "source_in": 0.4, "source_out": 1.7, "grade": "A"},
+                 {**common, "shot_id": "S02", "source_in": 2.0, "source_out": 3.5, "grade": "B"},
+                 {**common, "shot_id": "C01", "source_in": 0, "source_out": 0.3, "grade": "C"}])
+    save(decisions, [{"asset_id": aid, "decision": "approved", "reason": "两个测试窗口通过"}])
+    archived = cli("archive", "--project", project, "--source", batch, "--phase", 1, "--batch", "2026-11-27_测试")
+    with ZipFile(Path(archived["output"]) / "证据原件.zip") as package:
+        assert package.testzip() is None and "证据/contact-sheet.jpg" in package.namelist()
+    args = ["--inventory", inventory, "--reviews", reviews, "--shots", shots, "--decisions", decisions]
+    result = cli("export", *args, "--output", current, "--project-type", "ads")
+    assert result["formal_sources"] == 1 and result["formal_windows"] == 2
+    formal, = read(current / "shot_library.json")
+    assert formal["shot_id"] == "S01" and [wing["shot_id"] for wing in formal["windows"]] == ["S01", "S02"]
+    cli("export", *args, "--output", current, "--project-type", "ads", ok=False)
+
+    plan = root / "edit-plan.json"
+    job = root / "job.json"
+    script = {
+        "draft_name": "样稿01", "canvas": {"width": 360, "height": 640, "fps": 25},
+        "visuals": [{"shot_id": "S01", "start": 0, "duration": 1},
+                    {"shot_id": "S02", "start": 1, "duration": 1}],
+        "voice": [{"path": "voice.wav", "start": 0, "duration": 2}],
+        "captions": [{"start": 0, "duration": 1.5, "text": "测试字幕"}],
+        "titles": [{"start": 0, "duration": 1.5, "text": "测试标题"}],
+    }
+    script["visuals"][0]["duration"] = 1.5
+    save(plan, script)
+    assert "exceeds the approved window" in cli("compile", "--library", current / "shot_library.json",
+                                               "--plan", plan, "--output", job, ok=False)
+    script["visuals"][0]["duration"] = 1
+    save(plan, script)
+    cli("compile", "--library", current / "shot_library.json", "--plan", plan, "--output", job)
+    drafts = root / "草稿"
+    cli("draft", "--job", job, "--output-root", drafts, "--validate-only")
+    assert not drafts.exists()
+    result = cli("draft", "--job", job, "--output-root", drafts)
+    assert result["verification"] == "structure_passed_editor_not_opened"
+    assert read(Path(result["manifest"]))["track_counts"] == {"visuals": 2, "voice": 1, "captions": 1, "titles": 1}
+    assert video.read_bytes() == original
+    picture = read(Path(result["draft_dir"]) / "draft_content.json")
+    assert picture["duration"] == 2_000_000 and len(picture["tracks"]) == 4
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="autocut-smoke-") as directory:
+        test(Path(directory))
+    print("Auto-Cut smoke test passed")

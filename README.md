@@ -1,2 +1,35 @@
 # Auto-Cut
-Local video tagging, Workbench import, and Jianying draft workflows.
+
+把本地视频盘点、两轮打标、工作台资料导入和剪映草稿生成放进一个可独立运行的项目。素材判读和镜头签入由看过证据的人或模型完成。CLI 生成取样证据、校验决策、编排明确选定的镜头并生成可编辑草稿。
+
+## 安装
+
+需要 Python 3.10 或以上，以及 `PATH` 上的 FFmpeg 和 ffprobe。以下是 Windows PowerShell 命令。
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install ".[draft]"
+.\.venv\Scripts\python.exe -m auto_cut doctor
+```
+
+只做盘点、取样、归档和工作台导出时，安装 `.` 即可。生成草稿时安装 `.[draft]`，并在剪映专业版内检查兼容性。在已激活的虚拟环境也可直接调用 `auto-cut`。
+
+## 使用顺序
+
+| 阶段 | 命令与产物 |
+| --- | --- |
+| 盘点 | `auto-cut scan 原片目录 --output work/初检`，生成带资产 ID、SHA-256、显示方向和音轨信息的清单，以及待判读模板。 |
+| 取样与局部回看 | `auto-cut sample 原片.mp4 --output work/证据`，生成联系表和时间点。局部复查可用 `--start 2 --end 6 --times 2.1 3.5 5.8`。加 `--scene-threshold 0.35` 可记录候选切点。 |
+| 签入与归档 | 按[两轮打标与交接流程](docs/workflow.md)填写初检与逐镜头记录。用 `archive` 复制明确选择的原始批次。 |
+| 导出工作台资料 | 用 `export` 生成 `工作台导入/`。在工作台建项或更新时选择这一级，并关联原片目录。 |
+| 草稿 | 用 `compile` 将已定镜的时间轴编译为 `job.json`。用 `draft --validate-only` 预检，再用 `draft` 生成并校验工程结构。 |
+
+完整命令、输入示例、两轮提示词和验收见 [流程手册](docs/workflow.md)。历史模块用量和取舍见 [依赖审计](docs/dependency-audit.md)。[SKILL.md](SKILL.md) 是支持 Agent Skills 的宿主入口，CLI 可独立运行。
+
+## 验证
+
+```powershell
+.\.venv\Scripts\python.exe tests/smoke.py
+```
+
+验证用 FFmpeg 生成合成素材，覆盖去重、取样、出库窗口、归档、编排、预校验和草稿文件生成。最后还需在目标剪映专业版中打开样稿，检查媒体、切点、文字与播放效果。
