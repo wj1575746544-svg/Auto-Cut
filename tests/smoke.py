@@ -31,23 +31,49 @@ def test(root):
     cli("doctor")
     raw = root / "原片"
     raw.mkdir()
-    video = raw / "样板.mp4"
+    nested = raw / "同批子目录"
+    nested.mkdir()
+    video = nested / "样板.mp4"
     voice = root / "voice.wav"
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
                     "testsrc2=size=360x640:rate=25:duration=4", "-c:v", "mpeg4", str(video)], check=True)
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
                     "sine=frequency=400:duration=2", "-c:a", "pcm_s16le", str(voice)], check=True)
-    shutil.copyfile(video, raw / "样板副本.mp4")
+    shutil.copyfile(video, nested / "样板副本.mp4")
+    outside = root / "其他素材"
+    outside.mkdir()
+    outside_video = outside / "范围外.mp4"
+    shutil.copyfile(video, outside_video)
+    (outside / "范围外.txt").touch()
+    link = raw / "跨目录"
+    if sys.platform == "win32":
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/j", str(link), str(outside)],
+                       check=True, capture_output=True)
+    else:
+        link.symlink_to(outside, target_is_directory=True)
     original = video.read_bytes()
     batch = root / "初检"
+    rejected = root / "越界输出"
+    assert "filesystem or share root" in cli("scan", root.anchor, "--output", rejected, ok=False)
+    assert "material folder explicitly" in cli("scan", "./", "--output", rejected, ok=False)
+    assert "real directory" in cli("scan", link, "--output", rejected, ok=False)
+    assert not rejected.exists()
     cli("scan", raw, "--output", batch)
     inventory = batch / "inventory.json"
-    asset, = read(inventory)["assets"]
+    snapshot = read(inventory)
+    asset, = snapshot["assets"]
+    assert snapshot["skipped"] == [] and Path(asset["source_path"]).parent == nested
     assert asset["display_orientation"] == "portrait" and len(asset["aliases"]) == 1
     assert "already exists" in cli("scan", raw, "--output", batch, ok=False)
 
     source = Path(asset["source_path"])
-    cli("sample", source, "--output", batch / "证据", "--start", 0.3, "--end", 2.7,
+    assert "--source-root" in cli("sample", source, "--output", rejected, ok=False)
+    assert "outside the material folder" in cli("sample", raw / ".." / outside_video.relative_to(root),
+                                               "--source-root", raw, "--output", rejected, ok=False)
+    assert "link or junction" in cli("sample", link / outside_video.name,
+                                     "--source-root", raw, "--output", rejected, ok=False)
+    assert not rejected.exists()
+    cli("sample", source, "--source-root", raw, "--output", batch / "证据", "--start", 0.3, "--end", 2.7,
         "--times", 0.4, 1.2, 2.6, "--native", "--scene-threshold", 0.4)
     evidence = read(batch / "证据" / "evidence.json")
     assert len(evidence["frames"]) == 3 and evidence["status"] == "sampled"
@@ -78,6 +104,11 @@ def test(root):
     with ZipFile(Path(archived["output"]) / "证据原件.zip") as package:
         assert package.testzip() is None and "证据/contact-sheet.jpg" in package.namelist()
     args = ["--inventory", inventory, "--reviews", reviews, "--shots", shots, "--decisions", decisions]
+    wrong_inventory = batch / "out-of-scope-inventory.json"
+    save(wrong_inventory, {**snapshot, "assets": [{**asset, "source_path": str(outside_video)}]})
+    assert "outside the material folder" in cli("export", "--inventory", wrong_inventory, *args[2:],
+                                               "--output", current, "--project-type", "ads", ok=False)
+    assert not current.exists()
     result = cli("export", *args, "--output", current, "--project-type", "ads")
     assert result["formal_sources"] == 1 and result["formal_windows"] == 2
     formal, = read(current / "shot_library.json")

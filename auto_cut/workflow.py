@@ -11,7 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from ._vendor import build_jianying_draft as builder
 from ._vendor.inspect_assets import sha256
-from .media import EXTRA_VIDEO
+from .media import EXTRA_VIDEO, material_file, material_root
 
 OBSERVED = {"inspected", "sampled_and_reviewed", "first_review_complete"}
 DECISIONS = {"approved", "pending", "reference", "duplicate", "excluded"}
@@ -121,7 +121,7 @@ def observed_rows(assets, reviews, decisions, review_base):
     return result
 
 
-def formal_rows(assets, reviewed, shots, decisions):
+def formal_rows(assets, reviewed, shots, decisions, source_root):
     seen, grouped, duties = set(), {}, {}
     for shot in rows(shots, "shots"):
         aid, sid = (text(shot.get(field), field) for field in ("asset_id", "shot_id"))
@@ -135,13 +135,16 @@ def formal_rows(assets, reviewed, shots, decisions):
             raise ValueError(f"Approved shot needs inspected media and an approved source decision: {sid}")
         asset = assets[aid]
         start, end = (seconds(shot.get(field), field) for field in ("source_in", "source_out"))
-        source = Path(asset["source_path"])
-        if not start < end <= asset["duration_sec"] or not source.is_file():
-            raise ValueError(f"Invalid interval or missing media: {sid}")
-        if aid not in grouped and asset.get("sha256"):
-            stat = source.stat()
-            if (stat.st_size, stat.st_mtime_ns) != (asset.get("bytes"), asset.get("mtime_ns")) and sha256(source) != asset["sha256"]:
-                raise ValueError(f"Source content changed since initial inspection: {aid}")
+        if not start < end <= asset["duration_sec"]:
+            raise ValueError(f"Invalid interval: {sid}")
+        if aid not in grouped:
+            if not grouped:
+                source_root = material_root(source_root)
+            source = material_file(source_root, asset["source_path"])
+            if asset.get("sha256"):
+                info = source.stat()
+                if (info.st_size, info.st_mtime_ns) != (asset.get("bytes"), asset.get("mtime_ns")) and sha256(source) != asset["sha256"]:
+                    raise ValueError(f"Source content changed since initial inspection: {aid}")
         for field in ("description", "duty", "review_method"):
             text(shot.get(field), f"{sid}.{field}")
         limits = shot.get("limits") or ""
@@ -169,7 +172,8 @@ def formal_rows(assets, reviewed, shots, decisions):
 
 
 def export(inventory, review_path, shot_path, decision_path, output, project_type):
-    scanned = rows(read(inventory).get("assets"), "inventory assets")
+    snapshot = read(inventory)
+    scanned = rows(snapshot.get("assets"), "inventory assets")
     ids = [asset["asset_id"] for asset in scanned if asset.get("asset_id")]
     if len(ids) != len(set(ids)):
         raise ValueError("Duplicate asset_id in inventory")
@@ -185,7 +189,8 @@ def export(inventory, review_path, shot_path, decision_path, output, project_typ
     inspections = observed_rows(assets, read(review_path), decisions, review_path.parent)
     reviewed = {row["asset_id"] for row in inspections if row["inspection_status"] in OBSERVED}
     usable_reviewed = reviewed - {row["asset_id"] for row in inspections if row.get("excluded")}
-    official, duties = formal_rows(assets, usable_reviewed, read(shot_path) if shot_path else [], decisions)
+    official, duties = formal_rows(assets, usable_reviewed, read(shot_path) if shot_path else [],
+                                   decisions, snapshot.get("root"))
     if not reviewed or project_type == "ads" and not official:
         raise ValueError("launch needs inspected video; ads also needs an approved shot")
     for aid, row in decisions.items():

@@ -4,9 +4,11 @@ from collections import Counter
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 
 from PIL import Image, ImageDraw
@@ -14,6 +16,58 @@ from PIL import Image, ImageDraw
 from ._vendor.inspect_assets import media_kind, sha256
 
 EXTRA_VIDEO = {".flv", ".mts", ".m2ts", ".mxf", ".wmv"}
+
+
+def absolute_path(value):
+    return Path(os.path.abspath(Path(value).expanduser()))
+
+
+def is_link(info):
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def material_root(value):
+    if not value or not str(value).strip() or Path(value) == Path("."):
+        raise ValueError("Specify the material folder explicitly")
+    root = absolute_path(value)
+    if root == Path(root.anchor):
+        raise ValueError("Specify a material subfolder, not a filesystem or share root")
+    for folder in (*reversed(root.parents[:-1]), root):
+        info = folder.lstat()
+        if is_link(info) or not stat.S_ISDIR(info.st_mode):
+            raise ValueError(f"Material folder must be a real directory: {folder}")
+    return root
+
+
+def material_file(root, value):
+    path = absolute_path(value)
+    if path == root or not path.is_relative_to(root):
+        raise ValueError(f"Source is outside the material folder: {path}")
+    current = root
+    for part in path.relative_to(root).parts:
+        current /= part
+        info = current.lstat()
+        if is_link(info):
+            raise ValueError(f"Source path contains a link or junction: {current}")
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"Source must be a regular media file: {path}")
+    return path
+
+
+def material_files(root):
+    folders = [root]
+    while folders:
+        with os.scandir(folders.pop()) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                if is_link(info):
+                    continue
+                if stat.S_ISDIR(info.st_mode):
+                    folders.append(Path(entry.path))
+                elif stat.S_ISREG(info.st_mode):
+                    yield Path(entry.path)
 
 
 def binary(name):
@@ -68,9 +122,7 @@ def metadata(path, kind):
 def scan(root, previous):
     historical = {asset["sha256"]: asset for asset in previous.get("assets", []) if asset.get("sha256")}
     assets, by_digest, skipped = [], {}, []
-    for path in sorted(root.rglob("*")):
-        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
-            continue
+    for path in sorted(material_files(root)):
         kind = "video" if path.suffix.lower() in EXTRA_VIDEO else media_kind(path)
         if kind == "unsupported":
             skipped.append(str(path))
@@ -79,8 +131,8 @@ def scan(root, previous):
         record = {"source_path": str(path), "original_path": str(path), "kind": kind, "aliases": [],
                   "asset_id": fallback}
         try:
-            stat = path.stat()
-            record.update(bytes=stat.st_size, mtime_ns=stat.st_mtime_ns)
+            info = path.stat()
+            record.update(bytes=info.st_size, mtime_ns=info.st_mtime_ns)
             if not record["bytes"]:
                 raise ValueError("Empty file")
             digest = sha256(path)

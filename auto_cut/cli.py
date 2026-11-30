@@ -14,12 +14,13 @@ def path(value):
 
 
 def inspect(args):
-    if not args.source.is_dir() or args.output.is_relative_to(args.source):
-        raise ValueError("Use an existing media root and put output outside that root")
+    root = media.material_root(args.source)
+    if args.output.is_relative_to(root.resolve()):
+        raise ValueError("Put scan output outside the material folder")
     media.binary("ffprobe")
     previous = workflow.read(args.previous) if args.previous else {}
     with workflow.new_folder(args.output) as stage:
-        inventory = media.scan(args.source, previous)
+        inventory = media.scan(root, previous)
         workflow.write(stage / "inventory.json", inventory)
         skeleton = [
             {"asset_id": row["asset_id"], "inspection_status": "not_checked",
@@ -31,10 +32,9 @@ def inspect(args):
 
 
 def sample(args):
-    if not args.source.is_file():
-        raise ValueError("Sample source must be an existing video file")
+    source = media.material_file(media.material_root(args.source_root), args.source)
     with workflow.new_folder(args.output) as stage:
-        result = media.sample(args.source, stage, args.start, args.end, args.count, args.times,
+        result = media.sample(source, stage, args.start, args.end, args.count, args.times,
                               args.scene_threshold, args.native)
         workflow.write(stage / "evidence.json", result)
     return {"output": str(args.output), "sampled_frames": len(result["frames"]), "inspection_status": "not_checked"}
@@ -70,12 +70,13 @@ def parser():
     commands = options.add_subparsers(required=True, dest="command")
     commands.add_parser("doctor", help="Check FFmpeg and FFprobe").set_defaults(action=doctor)
     command = commands.add_parser("scan", help="Make a read-only media inventory")
-    command.add_argument("source", type=path)
+    command.add_argument("source", help="Explicit material subfolder for this batch")
     command.add_argument("--output", type=path, required=True)
     command.add_argument("--previous", type=path, help="Earlier inventory.json, to preserve source IDs")
     command.set_defaults(action=inspect)
     command = commands.add_parser("sample", help="Extract a contact sheet and timestamped evidence")
-    command.add_argument("source", type=path)
+    command.add_argument("source")
+    command.add_argument("--source-root", required=True, help="Same material subfolder used for scan")
     command.add_argument("--output", type=path, required=True)
     command.add_argument("--start", type=float, default=0)
     command.add_argument("--end", type=float)
