@@ -15,12 +15,11 @@ def path(value):
 
 def inspect(args):
     root = media.material_root(args.source)
-    if args.output.is_relative_to(root.resolve()):
-        raise ValueError("Put scan output outside the material folder")
+    output, sampling = workflow.sampling_output(args.output, root)
     media.binary("ffprobe")
     previous = workflow.read(args.previous) if args.previous else {}
-    with workflow.new_folder(args.output) as stage:
-        inventory = media.scan(root, previous)
+    with workflow.new_folder(output) as stage:
+        inventory = media.scan(root, previous, sampling)
         workflow.write(stage / "inventory.json", inventory)
         skeleton = [
             {"asset_id": row["asset_id"], "inspection_status": "not_checked",
@@ -28,16 +27,20 @@ def inspect(args):
             for row in inventory["assets"] if row["kind"] == "video" and row["status"] == "probed"
         ]
         workflow.write(stage / "reviews.template.json", skeleton)
-    return {"output": str(args.output), **inventory["summary"]}
+    return {"output": str(output), **inventory["summary"]}
 
 
 def sample(args):
-    source = media.material_file(media.material_root(args.source_root), args.source)
-    with workflow.new_folder(args.output) as stage:
+    root = media.material_root(args.source_root)
+    source = media.material_file(root, args.source)
+    output, sampling = workflow.sampling_output(args.output, root)
+    if source.is_relative_to(sampling):
+        raise ValueError(f"Source is inside the sampling folder: {source}")
+    with workflow.new_folder(output) as stage:
         result = media.sample(source, stage, args.start, args.end, args.count, args.times,
                               args.scene_threshold, args.native)
         workflow.write(stage / "evidence.json", result)
-    return {"output": str(args.output), "sampled_frames": len(result["frames"]), "inspection_status": "not_checked"}
+    return {"output": str(output), "sampled_frames": len(result["frames"]), "inspection_status": "not_checked"}
 
 
 def archive(args):
@@ -71,13 +74,13 @@ def parser():
     commands.add_parser("doctor", help="Check FFmpeg and FFprobe").set_defaults(action=doctor)
     command = commands.add_parser("scan", help="Make a read-only media inventory")
     command.add_argument("source", help="Explicit material subfolder for this batch")
-    command.add_argument("--output", type=path, required=True)
+    command.add_argument("--output", required=True, help="New output subfolder inside the designated 采样 folder")
     command.add_argument("--previous", type=path, help="Earlier inventory.json, to preserve source IDs")
     command.set_defaults(action=inspect)
     command = commands.add_parser("sample", help="Extract a contact sheet and timestamped evidence")
     command.add_argument("source")
     command.add_argument("--source-root", required=True, help="Same material subfolder used for scan")
-    command.add_argument("--output", type=path, required=True)
+    command.add_argument("--output", required=True, help="New output subfolder inside the designated 采样 folder")
     command.add_argument("--start", type=float, default=0)
     command.add_argument("--end", type=float)
     command.add_argument("--count", type=int, default=9)

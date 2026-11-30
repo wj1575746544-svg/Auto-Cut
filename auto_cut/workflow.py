@@ -6,12 +6,13 @@ import json
 import math
 from pathlib import Path
 import re
+import stat
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from ._vendor import build_jianying_draft as builder
 from ._vendor.inspect_assets import sha256
-from .media import EXTRA_VIDEO, material_file, material_root
+from .media import EXTRA_VIDEO, absolute_path, is_link, material_file, material_root
 
 OBSERVED = {"inspected", "sampled_and_reviewed", "first_review_complete"}
 DECISIONS = {"approved", "pending", "reference", "duplicate", "excluded"}
@@ -40,6 +41,27 @@ def clean_label(name):
          *("LPT" + str(i) for i in range(1, 10))}):
         raise ValueError(f"Unsafe folder name: {name!r}")
     return name
+
+
+def sampling_output(value, source_root):
+    destination = absolute_path(value)
+    sampling = next((folder for folder in reversed(destination.parents) if folder.name == "采样"), None)
+    if sampling is None:
+        raise ValueError("Tagging output must be a new subfolder of the designated 采样 folder")
+    for folder in reversed(destination.parents[:-1]):
+        try:
+            info = folder.lstat()
+        except FileNotFoundError:
+            break
+        if is_link(info) or not stat.S_ISDIR(info.st_mode):
+            raise ValueError(f"Tagging output parent must be a real directory: {folder}")
+    # Match the selected media tree even when Windows exposes it through a mapped drive.
+    physical_root, physical_sampling = source_root.resolve(), sampling.resolve()
+    if physical_root.is_relative_to(physical_sampling):
+        raise ValueError("The designated 采样 folder cannot contain the material folder")
+    if physical_sampling.is_relative_to(physical_root):
+        sampling = source_root / physical_sampling.relative_to(physical_root)
+    return destination, sampling
 
 
 @contextmanager

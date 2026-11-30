@@ -52,19 +52,29 @@ def test(root):
     else:
         link.symlink_to(outside, target_is_directory=True)
     original = video.read_bytes()
-    batch = root / "初检"
-    rejected = root / "越界输出"
+    sampling = raw / "采样"
+    batch = sampling / "测试批次" / "初检"
+    rejected = sampling / "越界输出"
+    unsorted = root / "未指定采样"
     assert "filesystem or share root" in cli("scan", root.anchor, "--output", rejected, ok=False)
     assert "material folder explicitly" in cli("scan", "./", "--output", rejected, ok=False)
     assert "real directory" in cli("scan", link, "--output", rejected, ok=False)
-    assert not rejected.exists()
+    assert "designated 采样 folder" in cli("scan", raw, "--output", unsorted, ok=False)
+    assert "real directory" in cli("scan", raw, "--output", link / "采样" / "初检", ok=False)
+    assert not sampling.exists() and not unsorted.exists() and not (outside / "采样").exists()
     cli("scan", raw, "--output", batch)
+    assert sampling.is_dir()
     inventory = batch / "inventory.json"
     snapshot = read(inventory)
     asset, = snapshot["assets"]
     assert snapshot["skipped"] == [] and Path(asset["source_path"]).parent == nested
     assert asset["display_orientation"] == "portrait" and len(asset["aliases"]) == 1
     assert "already exists" in cli("scan", raw, "--output", batch, ok=False)
+    proxy = sampling / "上次复核代理.mp4"
+    shutil.copyfile(video, proxy)
+    incremental = sampling / "补检批次" / "初检"
+    cli("scan", raw, "--output", incremental, "--previous", inventory)
+    assert read(incremental / "inventory.json")["assets"] == [asset]
 
     source = Path(asset["source_path"])
     assert "--source-root" in cli("sample", source, "--output", rejected, ok=False)
@@ -72,7 +82,11 @@ def test(root):
                                                "--source-root", raw, "--output", rejected, ok=False)
     assert "link or junction" in cli("sample", link / outside_video.name,
                                      "--source-root", raw, "--output", rejected, ok=False)
-    assert not rejected.exists()
+    assert "inside the sampling folder" in cli("sample", proxy, "--source-root", raw,
+                                               "--output", rejected, ok=False)
+    assert "designated 采样 folder" in cli("sample", source, "--source-root", raw,
+                                          "--output", unsorted, ok=False)
+    assert not rejected.exists() and not unsorted.exists()
     cli("sample", source, "--source-root", raw, "--output", batch / "证据", "--start", 0.3, "--end", 2.7,
         "--times", 0.4, 1.2, 2.6, "--native", "--scene-threshold", 0.4)
     evidence = read(batch / "证据" / "evidence.json")
@@ -85,8 +99,10 @@ def test(root):
     project.mkdir()
     current = project / "工作台导入"
     reviews = batch / "reviews.json"
-    shots = batch / "shots.json"
-    decisions = batch / "decisions.json"
+    review_batch = batch.parent / "复核"
+    review_batch.mkdir()
+    shots = review_batch / "shots.json"
+    decisions = review_batch / "decisions.json"
     aid = asset["asset_id"]
     cli("export", "--inventory", inventory, "--reviews", batch / "reviews.template.json",
         "--output", current, "--project-type", "launch", ok=False)

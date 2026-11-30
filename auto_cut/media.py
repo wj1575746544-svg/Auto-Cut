@@ -56,18 +56,21 @@ def material_file(root, value):
     return path
 
 
-def material_files(root):
+def material_files(root, excluded):
     folders = [root]
     while folders:
         with os.scandir(folders.pop()) as entries:
             for entry in entries:
+                path = Path(entry.path)
+                if path == excluded:
+                    continue
                 info = entry.stat(follow_symlinks=False)
                 if is_link(info):
                     continue
                 if stat.S_ISDIR(info.st_mode):
-                    folders.append(Path(entry.path))
+                    folders.append(path)
                 elif stat.S_ISREG(info.st_mode):
-                    yield Path(entry.path)
+                    yield path
 
 
 def binary(name):
@@ -119,10 +122,10 @@ def metadata(path, kind):
             "has_audio": any(row["codec_type"] == "audio" for row in streams)}
 
 
-def scan(root, previous):
+def scan(root, previous, excluded=None):
     historical = {asset["sha256"]: asset for asset in previous.get("assets", []) if asset.get("sha256")}
     assets, by_digest, skipped = [], {}, []
-    for path in sorted(material_files(root)):
+    for path in sorted(material_files(root, excluded)):
         kind = "video" if path.suffix.lower() in EXTRA_VIDEO else media_kind(path)
         if kind == "unsupported":
             skipped.append(str(path))
