@@ -12,7 +12,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m auto_cut doctor
 ```
 
-只做盘点、取样、归档和工作台导出时，安装 `.` 即可。生成草稿时安装 `.[draft]`，并在剪映专业版内检查兼容性。在已激活的虚拟环境也可直接调用 `auto-cut`。
+只做盘点、取样、归档、工作台导出和已有草稿的离线复查时，安装 `.` 即可。生成草稿时安装 `.[draft]`。在已激活的虚拟环境也可直接调用 `auto-cut`。
 
 ## 使用顺序
 
@@ -24,7 +24,7 @@ py -3.11 -m venv .venv
 | 取样与局部回看 | `auto-cut sample 原片目录/原片.mp4 --source-root 原片目录 --output 采样/批次01/初检/证据/V001`，生成联系表和时间点。局部复查可用 `--start 2 --end 6 --times 2.1 3.5 5.8`。加 `--scene-threshold 0.35` 可记录候选切点。 |
 | 签入与归档 | 按[两轮打标与交接流程](docs/workflow.md)填写初检与逐镜头记录。用 `archive` 复制明确选择的原始批次。 |
 | 导出工作台资料 | 用 `export` 生成 `工作台导入/`。在工作台建项或更新时选择这一级，并关联原片目录。 |
-| 草稿 | 用 `compile` 将已定镜的时间轴编译为 `job.json`。用 `draft --validate-only` 预检，再用 `draft` 生成并校验工程结构。 |
+| 草稿 | 用 `compile` 将已定镜的时间轴编译为 `job.json`。用 `draft --validate-only` 预检，再用 `draft` 生成并离线验收。已有草稿可用 `auto-cut verify --job work/job.json --draft-dir work/drafts/草稿名` 复查。 |
 
 完整命令、输入示例、两轮提示词和验收见 [流程手册](docs/workflow.md)。历史模块用量和取舍见 [依赖审计](docs/dependency-audit.md)。[SKILL.md](SKILL.md) 是支持 Agent Skills 的宿主入口，CLI 可独立运行。
 
@@ -34,4 +34,4 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe tests/smoke.py
 ```
 
-验证用 FFmpeg 生成合成素材，覆盖去重、取样、出库窗口、归档、编排、预校验和草稿文件生成。最后还需在目标剪映专业版中打开样稿，检查媒体、切点、文字与播放效果。
+验证用 FFmpeg 生成合成素材，覆盖两轮交接、编排、预检与离线草稿验收。验收核对工程元数据、媒体哈希、取用素材、原片切点、时间线和文本。剪映版本兼容性或专有编辑效果需要确认时，按风险抽查代表样稿。

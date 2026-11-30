@@ -61,6 +61,11 @@ def build(args):
     return workflow.draft(args.job, args.output_root, args.validate_only)
 
 
+def verify(args):
+    job, _ = workflow.validated_job(workflow.read(args.job))
+    return workflow.verify_draft(job, args.draft_dir)
+
+
 def doctor(_args):
     result = {name: media.binary(name) for name in ("ffmpeg", "ffprobe")}
     for name in result:
@@ -112,6 +117,10 @@ def parser():
     command.add_argument("--output-root", type=path, required=True)
     command.add_argument("--validate-only", action="store_true")
     command.set_defaults(action=build)
+    command = commands.add_parser("verify", help="Check a generated Jianying draft against its job offline")
+    command.add_argument("--job", type=path, required=True)
+    command.add_argument("--draft-dir", type=path, required=True)
+    command.set_defaults(action=verify)
     return options
 
 

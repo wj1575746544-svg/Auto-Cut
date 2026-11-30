@@ -85,7 +85,9 @@ auto-cut draft --job ./work/job.json --output-root ./work/drafts --validate-only
 auto-cut draft --job ./work/job.json --output-root ./work/drafts
 ```
 
-已有兼容 `job.json` 可直接使用 `draft`。核对生成清单、素材哈希、轨道和封面，在剪映专业版用实际草稿目录或应用内找回功能打开样稿。草稿内嵌了所用媒体，工程元数据仍含本机路径。跨机或移动目录后要重新核对关联。CLI 的验收覆盖文件和结构，编辑器打开与播放单独记录。
+已有兼容的 `job.json` 可直接使用 `draft`。生成后自动离线核对工程路径、ID、画布、时长、封面和内嵌媒体哈希，并对照构建输入逐段检查素材引用、时间线、原片入点、音量与字幕文本。以 `verification.json` 中的 `offline_verified: true` 为通过标记。已有 Auto-Cut 草稿可执行 `auto-cut verify --job ./work/job.json --draft-dir ./work/drafts/样稿01` 复查。复查使用锁定的构建输入和可读原片。
+
+每条做离线验收。离线质量抽查可按已批准的切点从内嵌媒体抽帧、试听旁白或查看独立播放器中的代理。目标版本的首页识别、原生字幕编辑或专有模板效果确需确认且缺少同条件证据时，在剪映定向抽查一个代表样稿，单独登记。工程路径迁移后复查实际媒体关联。
 
 ## 模型提示词
 

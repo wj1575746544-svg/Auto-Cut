@@ -10,6 +10,8 @@ import stat
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from PIL import Image
+
 from ._vendor import build_jianying_draft as builder
 from ._vendor.inspect_assets import sha256
 from .media import EXTRA_VIDEO, absolute_path, is_link, material_file, material_root
@@ -318,6 +320,95 @@ def validated_job(job):
     return job, len(probes)
 
 
+def verify_draft(job, out):
+    manifest_path = out / "generation_manifest.json"
+    manifest = read(manifest_path)
+    content = read(out / "draft_content.json")
+    meta = read(out / "draft_meta_info.json")
+    name = job["draft_name"]
+    if (not content["id"] or content["id"] != meta["draft_id"] or content["id"] != manifest["draft_id"]
+        or name != meta["draft_name"] or name != manifest["draft_name"] or name != out.name):
+        raise ValueError("Draft name or ID does not match")
+    cover = out / "draft_cover.jpg"
+    for declared, actual in ((manifest["draft_dir"], out), (meta["draft_fold_path"], out),
+                              (meta["draft_root_path"], out.parent), (meta["draft_cover"], cover)):
+        if not Path(declared).is_absolute() or Path(declared).resolve() != actual:
+            raise ValueError(f"Draft path does not match: {declared}")
+    if content != read(out / "draft_info.json"):
+        raise ValueError("Draft content and draft_info.json differ")
+    canvas = {key: content["canvas_config"][key] for key in ("width", "height")}
+    canvas["fps"] = content["fps"]
+    if canvas != {key: job["canvas"][key] for key in canvas} or canvas != manifest["canvas"]:
+        raise ValueError("Draft canvas or frame rate does not match")
+    with Image.open(cover) as picture:
+        picture.verify()
+
+    assets = {}
+    for item in rows(manifest["embedded_assets"], "embedded_assets"):
+        path = Path(item["path"])
+        if not path.is_absolute() or not path.resolve().is_relative_to(out / "assets"):
+            raise ValueError(f"Embedded media is outside the draft: {path}")
+        path = path.resolve()
+        if path in assets or path.stat().st_size != item["bytes"] or sha256(path) != item["sha256"]:
+            raise ValueError(f"Embedded asset verification failed: {path}")
+        assets[path] = item["sha256"]
+
+    specs = {"visuals": ("主画面", "video", "videos"), "voice": ("旁白", "audio", "audios"),
+             "captions": ("基础字幕", "text", "texts"), "titles": ("段落标题", "text", "texts")}
+    tracks = rows(content["tracks"], "draft tracks")
+    by_name = {track["name"]: track for track in tracks}
+    if len(tracks) != len(by_name) or by_name.keys() != {spec[0] for key, spec in specs.items() if job[key]}:
+        raise ValueError("Draft tracks do not match the job")
+    counts = {key: len(job[key]) for key in specs}
+    if manifest["track_counts"] != counts:
+        raise ValueError("Draft segment counts do not match the job")
+
+    end, fingerprints = 0, {}
+    for key, (label, kind, group) in specs.items():
+        if not job[key]:
+            continue
+        track = by_name[label]
+        items = rows(track["segments"], f"{label} segments")
+        if track["type"] != kind or len(items) != counts[key]:
+            raise ValueError(f"Incorrect track type or segment count: {label}")
+        entries = rows(content["materials"][group], group)
+        materials = {row["id"]: row for row in entries}
+        if len(materials) != len(entries):
+            raise ValueError(f"Duplicate material ID: {group}")
+        planned = sorted(job[key], key=lambda row: float(row["start"]))
+        actual = sorted(items, key=lambda row: row["target_timerange"]["start"])
+        for index, (expected, segment) in enumerate(zip(planned, actual), start=1):
+            context = f"{label}[{index}]"
+            start = round(float(expected["start"]) * 1_000_000)
+            duration = round(float(expected["duration"]) * 1_000_000)
+            if duration <= 0 or segment["target_timerange"] != {"start": start, "duration": duration}:
+                raise ValueError(f"Draft timeline does not match: {context}")
+            end = max(end, start + duration)
+            material = materials.get(segment["material_id"])
+            if material is None:
+                raise ValueError(f"Draft material ID is missing: {context}")
+            if kind == "text":
+                if json.loads(material["content"])["text"] != str(expected["text"]):
+                    raise ValueError(f"Draft text does not match: {context}")
+                continue
+            source = Path(expected["path"])
+            if source not in fingerprints:
+                fingerprints[source] = sha256(source)
+            reference = Path(material["path"])
+            if not reference.is_absolute() or assets.get(reference.resolve()) != fingerprints[source]:
+                raise ValueError(f"Draft media reference does not match: {context}")
+            source_start = round(float(expected.get("source_start", 0) if kind == "video" else 0) * 1_000_000)
+            volume = float(expected.get("volume", 0 if kind == "video" else 1))
+            if segment["source_timerange"] != {"start": source_start, "duration": duration} or segment["volume"] != volume:
+                raise ValueError(f"Draft source timing or volume does not match: {context}")
+
+    if content["duration"] != end or meta["tm_duration"] != end or round(manifest["duration_seconds"] * 1_000_000) != end:
+        raise ValueError("Draft total duration does not match")
+    return {"valid": True, "draft_name": name, "draft_dir": str(out), "manifest": str(manifest_path),
+            "duration_us": end, "track_counts": counts, "embedded_assets_checked": len(assets),
+            "verification": "structure_passed_editor_not_opened", "offline_verified": True}
+
+
 def draft(job_path, root, validate_only):
     job, probes = validated_job(read(job_path))
     result = {"valid": True, "draft_name": job["draft_name"], "media_checked": probes}
@@ -327,15 +418,6 @@ def draft(job_path, root, validate_only):
     if out.exists() or out.is_symlink():
         raise ValueError(f"Draft already exists: {out}")
     out = builder.build(job, root)
-    manifest = read(out / "generation_manifest.json")
-    content = read(out / "draft_content.json")
-    for item in manifest["embedded_assets"]:
-        path = Path(item["path"])
-        if not path.resolve().is_relative_to(out.resolve()) or sha256(path) != item["sha256"]:
-            raise ValueError(f"Embedded asset verification failed: {path}")
-    if not content["tracks"] or not (out / "draft_cover.jpg").is_file():
-        raise ValueError("Generated draft has no tracks or cover")
-    result.update(draft_dir=str(out), manifest=str(out / "generation_manifest.json"),
-                  verification="structure_passed_editor_not_opened")
+    result.update(verify_draft(job, out))
     write(out / "verification.json", result)
     return result

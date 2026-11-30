@@ -153,10 +153,38 @@ def test(root):
     assert not drafts.exists()
     result = cli("draft", "--job", job, "--output-root", drafts)
     assert result["verification"] == "structure_passed_editor_not_opened"
-    assert read(Path(result["manifest"]))["track_counts"] == {"visuals": 2, "voice": 1, "captions": 1, "titles": 1}
+    draft_dir = Path(result["draft_dir"])
+    report = read(draft_dir / "verification.json")
+    assert report["offline_verified"] and report["embedded_assets_checked"] == 2
+    assert report["track_counts"] == {"visuals": 2, "voice": 1, "captions": 1, "titles": 1}
+    verify = ["verify", "--job", job, "--draft-dir", draft_dir]
+    assert cli(*verify)["offline_verified"]
     assert video.read_bytes() == original
-    picture = read(Path(result["draft_dir"]) / "draft_content.json")
+    content, info = draft_dir / "draft_content.json", draft_dir / "draft_info.json"
+    picture = read(content)
     assert picture["duration"] == 2_000_000 and len(picture["tracks"]) == 4
+
+    source_range = picture["tracks"][0]["segments"][0]["source_timerange"]
+    source_range["start"] += 1_000
+    save(content, picture)
+    save(info, picture)
+    assert "Draft source timing" in cli(*verify, ok=False)
+    source_range["start"] -= 1_000
+    text_material = picture["materials"]["texts"][0]
+    correct_text = text_material["content"]
+    text_material["content"] = json.dumps({**json.loads(correct_text), "text": "错字幕"})
+    save(content, picture)
+    save(info, picture)
+    assert "Draft text does not match" in cli(*verify, ok=False)
+    text_material["content"] = correct_text
+    save(content, picture)
+    save(info, picture)
+    media = Path(read(Path(result["manifest"]))["embedded_assets"][0]["path"])
+    data = media.read_bytes()
+    media.write_bytes(data + b"tampered")
+    assert "Embedded asset verification failed" in cli(*verify, ok=False)
+    media.write_bytes(data)
+    assert cli(*verify)["offline_verified"]
 
 
 if __name__ == "__main__":
