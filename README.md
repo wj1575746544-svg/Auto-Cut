@@ -1,10 +1,24 @@
 # Auto-Cut
 
-把本地视频盘点、两轮打标、工作台资料导入和剪映草稿生成放进一个可独立运行的项目。素材判读和镜头签入由看过证据的人或模型完成。CLI 生成取样证据、校验决策、编排明确选定的镜头并生成可编辑草稿。
+把本地视频盘点、两轮打标、工作台资料导出和剪映草稿生成放进一个可独立运行的项目。素材判读和镜头签入由看过证据的人或模型完成。CLI 生成取样证据、校验决策、编排明确选定的镜头并生成可编辑草稿。
 
 ## 安装
 
-需要 Python 3.10 或以上，以及 `PATH` 上的 FFmpeg 和 ffprobe。以下是 Windows PowerShell 命令。
+### Windows x64 一键安装
+
+在源码目录打开 PowerShell，执行：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
+```
+
+安装脚本复用可运行的 Python 3.10+、FFmpeg 和 ffprobe。缺少时下载并校验便携版，将程序放在项目的 `.autocut-tools/`，再创建或复用 `.venv/` 安装 Auto-Cut 的草稿依赖。首次安装需要联网和项目目录写权限。安装完成后可以直接调用 `.\.venv\Scripts\auto-cut.exe`。命令中的执行策略仅对启动的 PowerShell 进程生效。
+
+在 `setup.ps1` 命令末尾加 `-SmokeTest`，可用合成素材验证从盘点到生成草稿和离线验收的完整流程。
+
+### 手动安装
+
+已有 Python 3.10+，并且 `PATH` 上有 FFmpeg 和 ffprobe 时，也可以手动创建虚拟环境。以下是 Windows PowerShell 示例。
 
 ```powershell
 py -3.11 -m venv .venv
@@ -26,7 +40,7 @@ py -3.11 -m venv .venv
 | 导出工作台资料 | 用 `export` 生成 `工作台导入/`。在工作台建项或更新时选择这一级，并关联原片目录。 |
 | 草稿 | 用 `compile` 将已定镜的时间轴编译为 `job.json`。用 `draft --validate-only` 预检，再用 `draft` 生成并离线验收。已有草稿可用 `auto-cut verify --job work/job.json --draft-dir work/drafts/草稿名` 复查。 |
 
-完整命令、输入示例、两轮提示词和验收见 [流程手册](docs/workflow.md)。历史模块用量和取舍见 [依赖审计](docs/dependency-audit.md)。[SKILL.md](SKILL.md) 是支持 Agent Skills 的宿主入口，CLI 可独立运行。
+完整命令、输入示例和两轮提示词见[流程手册](docs/workflow.md)。带英语旁白和字幕的竖屏草稿参照[草稿设计规范](docs/draft-design.md)。历史模块用量和取舍见 [依赖审计](docs/dependency-audit.md)。[SKILL.md](SKILL.md) 是支持 Agent Skills 的宿主入口，CLI 可独立运行。
 
 ## 验证
 
@@ -34,4 +48,4 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe tests/smoke.py
 ```
 
-验证用 FFmpeg 生成合成素材，覆盖两轮交接、编排、预检与离线草稿验收。验收核对工程元数据、媒体哈希、取用素材、原片切点、时间线和文本。剪映版本兼容性或专有编辑效果需要确认时，按风险抽查代表样稿。
+验证用 FFmpeg 生成合成素材，覆盖两轮交接、编排、预检与离线草稿验收。验收以本地草稿为准，核对工程元数据、媒体哈希、取用素材、原片切点、时间线和文本。草稿设计有原生字幕、字体或逐帧同步要求时，按规范补查适用字段和本地资源。

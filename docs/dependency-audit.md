@@ -15,7 +15,7 @@
 | `register_jianying_draft.py` | 可选的版本相关登记分支。已核对流程可生成后通过剪映刷新或人工找回。 | 草稿生成到用户选择的目录，由剪映打开验收。 |
 | 宿主插件、云 ASR/TTS、BGM、体育或影视解说、渲染导出 | 本次没有用到这些上游模块作为通用打标和建库的必需环节。成品旁白音频可作为输入。 | 基础项目运行只需本地依赖。 |
 
-工作台导出和两轮历史归档来自项目流程，原始技能中没有这套导入表。基础运行依赖为 Python、FFmpeg／ffprobe 和 Pillow。草稿生成另使用 `pyJianYingDraft==0.3.0`。
+工作台导出和两轮历史归档来自项目流程，原始技能中没有这套导入表。基础运行依赖为 Python、FFmpeg／ffprobe 和 Pillow。草稿生成另使用 `pyJianYingDraft==0.3.1`。
 
 Video Agent Kit 的视觉证据能力在本项目中用 FFmpeg 和 Pillow 实现，没有复制其插件源码。复制的两个上游 Python 文件来自已安装的 `jianying-script-to-draft` 1.1.0，保留原文及 MIT 许可证。
 

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -127,6 +128,10 @@ def parser():
 def main():
     args = parser().parse_args()
     try:
+        if sys.platform == "win32" and sys.prefix != sys.base_prefix:
+            media_dir = Path(sys.prefix).parent / ".autocut-tools" / "ffmpeg" / "bin"
+            if all((media_dir / name).is_file() for name in ("ffmpeg.exe", "ffprobe.exe")):
+                os.environ["PATH"] = str(media_dir) + os.pathsep + os.environ.get("PATH", "")
         print(json.dumps(args.action(args), ensure_ascii=False, indent=2, allow_nan=False))
         return 0
     except (ValueError, RuntimeError, OSError, TypeError, KeyError, subprocess.SubprocessError) as exc:

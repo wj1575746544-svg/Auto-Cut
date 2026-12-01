@@ -298,7 +298,7 @@ def build(job: Dict[str, Any], output_root: Path) -> Path:
     try:
         import pyJianYingDraft as draft
     except ImportError as exc:
-        raise RuntimeError("缺少 pyJianYingDraft==0.3.0；请在独立虚拟环境安装后重试") from exc
+        raise RuntimeError("缺少 pyJianYingDraft==0.3.1；请在独立虚拟环境安装后重试") from exc
 
     width = int(job["canvas"]["width"])
     height = int(job["canvas"]["height"])
