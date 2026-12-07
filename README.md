@@ -2,33 +2,27 @@
 
 把本地视频盘点、两轮打标、工作台资料导出和剪映草稿生成放进一个可独立运行的项目。素材判读和镜头签入由看过证据的人或模型完成。CLI 生成取样证据、校验决策、编排明确选定的镜头并生成可编辑草稿。
 
+## 项目说明
+
+- [项目宪章](docs/charter.md)说明项目为何存在、长期愿景和边界。
+- [基本方法论](docs/methodology.md)说明客户信息保全、证据复核和交付原则。
+- [分模块需求与用例](docs/requirements.md)列出各模块的目标和验收条件。
+- [当前实现](docs/implementation.md)记录代码入口、数据流和需求覆盖情况。
+- [更新日志](CHANGELOG.md)记录已提交历史和未发布变更。
+
 ## 安装
 
-### Windows x64 一键安装
-
-在源码目录打开 PowerShell，执行：
+在仓库外准备 Python 3.10+、Pillow、FFmpeg 和 ffprobe。需要生成剪映草稿时，在同一环境安装 `pyJianYingDraft==0.3.1`。从源码目录运行命令时可用 `python -B -m auto_cut` 作为入口。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
+python -B -m auto_cut doctor
 ```
 
-安装脚本复用可运行的 Python 3.10+、FFmpeg 和 ffprobe。缺少时下载并校验便携版，将程序放在项目的 `.autocut-tools/`，再创建或复用 `.venv/` 安装 Auto-Cut 的草稿依赖。首次安装需要联网和项目目录写权限。安装完成后可以直接调用 `.\.venv\Scripts\auto-cut.exe`。命令中的执行策略仅对启动的 PowerShell 进程生效。
-
-在 `setup.ps1` 命令末尾加 `-SmokeTest`，可用合成素材验证从盘点到生成草稿和离线验收的完整流程。
-
-### 手动安装
-
-已有 Python 3.10+，并且 `PATH` 上有 FFmpeg 和 ffprobe 时，也可以手动创建虚拟环境。以下是 Windows PowerShell 示例。
-
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install ".[draft]"
-.\.venv\Scripts\python.exe -m auto_cut doctor
-```
-
-只做盘点、取样、归档、工作台导出和已有草稿的离线复查时，安装 `.` 即可。生成草稿时安装 `.[draft]`。在已激活的虚拟环境也可直接调用 `auto-cut`。
+Windows 安装脚本的这版实现会写入源码目录。使用前应在仓库外准备独立的源码副本。仓库外安装目录参数仍在本地开发中，见[当前实现](docs/implementation.md)。
 
 ## 使用顺序
+
+执行以下流程前，由用户指定仓库外的本地保存目录。示例中的输出路径以该目录为基准。客户资料和生成产物须遵循[仓库规则](AGENTS.md)。
 
 开工前由用户指定本批具体素材文件夹路径和 `采样` 文件夹路径。两轮都以同一素材目录为范围。工具拒绝磁盘或共享盘根、越界原片和链接路径。两轮的清单、样帧、联系表、日志和标注结果统一写入指定的 `采样`，目录缺失时自动创建。`采样` 位于素材目录内时跳过该目录的原片枚举。
 
@@ -45,7 +39,7 @@ py -3.11 -m venv .venv
 ## 验证
 
 ```powershell
-.\.venv\Scripts\python.exe tests/smoke.py
+python -B tests/smoke.py
 ```
 
 验证用 FFmpeg 生成合成素材，覆盖两轮交接、编排、预检与离线草稿验收。验收以本地草稿为准，核对工程元数据、媒体哈希、取用素材、原片切点、时间线和文本。草稿设计有原生字幕、字体或逐帧同步要求时，按规范补查适用字段和本地资源。
