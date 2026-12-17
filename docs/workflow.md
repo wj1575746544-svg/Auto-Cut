@@ -1,18 +1,20 @@
 # 打标、导入与草稿流程
 
-首次在 Windows x64 使用时，从源码目录运行 [安装脚本](../README.md#windows-x64-一键安装)。`doctor` 通过后开始盘点。以下命令示例假定已激活 `.venv`，也可用 `.\.venv\Scripts\auto-cut.exe` 直接调用。
+首次在 Windows x64 使用时，从源码目录运行 [安装脚本](../README.md#windows-x64-一键安装)。`doctor` 通过后开始盘点。以下示例假定已启用安装在仓库外的 `auto-cut` 命令。生成任务须先由用户指定仓库外的本地保存目录，所有批次产物和临时文件写入该目录。客户资料和产物不得加入 Git 或上传。
 
 ## 1. 选定项目并做初检
 
 开始打标前，由用户指定或确认本批具体素材文件夹路径。路径缺失、无效或不可访问时暂停并请用户确认。盘点、探测、取样、复看和补标仅限该文件夹及其真实子目录。指定的 `采样` 目录若位于素材文件夹内，盘点和取样时跳过它。全量指该素材范围内全量。禁止扫盘、选用磁盘或共享盘根、搜索父目录或同级目录，以及跟随符号链接和目录联接。增补其他文件夹时由用户另行指定。
 
-开工时同时确认本批指定的 `采样` 文件夹路径。该文件夹不存在时新建。两轮产生的资产清单、样帧、联系表、临时代理、日志、初检记录、复核证据、镜头表和入库台账等统一存入 `采样` 下的批次目录。`--output` 指向该目录内本次要新建的结果子目录。
+开工时同时确认本批仓库外保存目录下的 `采样` 文件夹路径。该文件夹不存在时新建。两轮产生的资产清单、样帧、联系表、临时代理、日志、初检记录、复核证据、镜头表和入库台账等统一存入 `采样` 下的批次目录。`--output` 指向该目录内本次要新建的结果子目录。
 
 任务单还记录项目、批次、允许的显示方向、来源和权属、口播及画面限制。先在指定文件夹里选一条代表原片验证解码和旋转。原片保持原位。下面各路径均为示例，命令可以在 PowerShell 中单行执行。
 
 ```powershell
-auto-cut scan ./素材 --output ./采样/批次01/初检
-auto-cut sample ./素材/原片.mp4 --source-root ./素材 --output ./采样/批次01/初检/证据/V001
+$batch = "D:/Auto-Cut-本地/批次01"
+$source = "D:/素材/原片目录"
+auto-cut scan "$source" --output "$batch/采样/初检"
+auto-cut sample "$source/原片.mp4" --source-root "$source" --output "$batch/采样/初检/证据/V001"
 ```
 
 `scan` 记录文件技术状态和内容哈希。字节相同的副本成为同一资产的别名。增量盘点可以传 `--previous` 保留已有 ID 和旧路径。历史路径仅用于追溯。局部细查时可加 `sample --native` 保留原尺寸单帧。技术盘点、样帧提取与实际判读分别记录。
@@ -56,8 +58,8 @@ auto-cut sample ./素材/原片.mp4 --source-root ./素材 --output ./采样/批
 从 `采样` 下的批次目录取用打标表、联系表、复核证据和结果。归档包保留相对路径，视频和音频按原址登记。`export` 生成的 `shot_library.json` 可直接用于草稿编译。需要在工作台建项时，再导入交接目录并关联媒体。
 
 ```powershell
-auto-cut archive --project ./项目 --source ./采样/批次01/初检 --phase 1 --batch 2026-11-27_01
-auto-cut export --inventory ./采样/批次01/初检/inventory.json --reviews ./采样/批次01/初检/reviews.json --shots ./采样/批次01/复核/shots.json --decisions ./采样/批次01/复核/decisions.json --project-type ads --output ./项目/工作台导入
+auto-cut archive --project "$batch" --source "$batch/采样/初检" --phase 1 --batch 2026-11-27_01
+auto-cut export --inventory "$batch/采样/初检/inventory.json" --reviews "$batch/采样/初检/reviews.json" --shots "$batch/采样/复核/shots.json" --decisions "$batch/采样/复核/decisions.json" --project-type ads --output "$batch/工作台导入"
 ```
 
 第二轮归档使用 `--phase 2`。工作台的无忧启航使用 `launch`，至少提交实际判读的第一轮记录。广告投放使用 `ads`，还需已确认、可读的 A/B 窗口。正式导出按原片聚合窗口，保留顶层代表镜头 ID 和每个窗口的原镜头 ID。
@@ -65,6 +67,54 @@ auto-cut export --inventory ./采样/批次01/初检/inventory.json --reviews ./
 新建或更新项目时只选 `工作台导入/`。在素材镜头库关联媒体根。逐项核对初检记录、正式来源与窗口数，抽查普通镜头、多窗口原片及排除记录。更新时先归档旧表，再导出到独立目录做对账，核验后更新同名现行表。CLI 会拒绝覆盖现有输出目录或文件。
 
 ## 4. 定稿、编译与生成剪映草稿
+
+### 按配音时长自动配镜
+
+先用 `auto-cut doctor` 查看本机剪映目录、规范版本、CC-Glee、受众对应的音色和 Edge-TTS 版本。请用安装了 `draft` 依赖的环境运行。填写 `client`、`audience`（B 或 C）、`number` 和 `topic`。B 端默认 Brian，C 端默认 Jenny，均为 1.2 倍速。明确的多人对话设置 `"dialogue": true` 后可逐段指定 `speaker`。受众未标明时尝试按脚本受众、编号和声音判断，无法识别则按 B 端。客户缺失时使用“未指定客户”并提示。主题和编号可继承定稿标题和视频号，缺失时使用原计划名与批内序号。
+
+单条计划是一个 JSON 对象，批量计划 `plans.json` 是对象数组。下面的例子使用合成文案，镜头号须来自本批批准的镜头库。
+
+```json
+[
+  {
+    "client": "示例",
+    "audience": "B",
+    "number": "01",
+    "topic": "色卡",
+    "segments": [
+      {"kind": "question", "spoken": "Which color do you prefer?", "shots": ["S001", "S002"]},
+      {"kind": "fact", "spoken": "The first card is blue.", "shots": ["S003", "S004"]},
+      {"kind": "fact", "spoken": "The second card is red.", "shots": ["S005", "S006"]},
+      {"kind": "cta", "spoken": "Contact us for details.", "shots": ["S007", "S008"]}
+    ]
+  }
+]
+```
+
+Edge-TTS 在线处理每段 `spoken`。仅对允许发送的文本使用在线配音，不得上传客户资料。须在本机处理时，逐段提供 `"audio": "配音/01.wav"`，路径相对于计划文件。提供音频的段落跳过在线合成。服务失败时报告错误，不自动更换引擎。
+
+在 `segments` 模式绑定 `script` 时按定稿顺序逐段给出 `shots` 即可，程序从定稿读取编号与口播。候选必须来自批准的窗口。每个候选需有 0–100 分的 `scores`，可在审核窗口给出，或在本段候选中按实际匹配关系填写。旧版只有镜头号且窗口无评分的计划需要补分。下面是替换单个镜头号的示例。
+
+```json
+{"shot_id":"S003","source_start":0.5,"action_end":2.6,
+ "scores":{"semantic":92,"subject":95,"action":88,"quality":90},
+ "sound_duty":"机加工声","sound_level":"key"}
+```
+
+- `action_end` 是原片中动作完成的秒数。程序优先选可行的动作切点和短句边界，单镜 1.5–4 秒，短口播按实长。4–8 秒（不含 4）使用两段不同原片，再长按每 4 秒增加一段计算。同镜头一片一次，一批最多两次且中间至少隔三条。预检不写历史。跨批新鲜度取自目标根目录中近 30 天的 `verification.json`。
+- 评分权重与门槛见[草稿设计规范](draft-design.md#43-匹配分类)。语义备选写明 `difference`。性能、测试、资质等主张在对应段填 `"requires_evidence":true` 或 `claim_type` 为 `performance`、`test`、`qualification`。程序会补查常见关键词。候选须有 `evidence` 证据引用及 `"evidence_verified":true`。程序不替代人工核证。缺可用镜头时报告段号与原因。
+- 在复核窗口上用 `"product_complete":true` 标明完整产品画面。只有实听过的声音才填 `sound_duty`，如机加工、喷水、燃烧。普通声用 `normal`，关键动作声用 `key`，无职责时留空。原 `sound_volume` 改由独立现场声 WAV 的动态增益控制。
+- 前三秒标题、卖点高亮、CTA 按钮默认全部关闭。每条计划可在与 `segments` 同级的 `marketing` 中单独开启，例如 `"marketing": {"cta": true}` 只生成 CTA 按钮。三个开关分别为 `hook`、`selling_points`、`cta`，未填或填 `false` 均关闭。口播和基础字幕不受影响。
+- 仅启用的文字轨读取文案。标题取定稿 `hook`、计划标题或首句，卖点取最多三段事实原文，按钮取末段行动句。可在计划顶层用 `selling_points` 提供 2–3 个来自不同事实段的原文片段，`cta` 使用已核准的行动句。绑定定稿时校对来源。缺少启用项的内容时在 `warnings` 中记录。可在 `style.hook`、`style.selling_points`、`style.cta` 调整 `size`、`y`、`background`。单独提供文案或样式不会启用对应文字轨。
+- 每个编号的 `_voice` 文件夹内含逐段配音、完整 `narration.wav`、`captions.srt` 和适用的现场声音轨。口播按实测音频决定总时长，每段可含多条单行字幕。工程名按日期、客户、受众、编号、主题和递增版本组成，封面选自实际使用的画面。另建工作目录可重复生成，无需删除旧草稿。
+
+```powershell
+auto-cut batch --library "$batch/工作台导入/shot_library.json" --plan "$batch/plans.json" --output "$batch/新批次"
+```
+
+`batch` 默认生成配音、编译、预检并写入本机剪映目录。添加 `--validate-only` 会生成配音与编号任务文件，但不会写入剪映目录。之后可逐条执行 `auto-cut draft --job "$batch/新批次/001.json"`，无需重新合成。单条计划走下方 `compile` 和 `draft` 命令。自动配镜和手工时间线字段不要混用。
+
+### 手工时间线
 
 按脚本逐段做人工或模型配镜，核查画面事实、相同源的占用，以及旁白真实时长。定稿后准备 `edit-plan.json`。每个画面段使用批准的 `shot_id`，明确时间线起点与时长，可以用 `source_start` 指定窗口内的切点。
 
@@ -81,13 +131,17 @@ auto-cut export --inventory ./采样/批次01/初检/inventory.json --reviews ./
 
 旁白项使用 `path`、`start`、`duration` 和可选 `volume`，相对媒体路径以配镜计划所在目录为准。画面音量默认静音。素材或证据不足时先记录缺口并确认替代方案，再编译已锁定的时间轴。
 
+使用 Auto-Cut 的 `视频脚本.json` 时，在配镜计划的顶层加 `"script": {"file": "./视频脚本.json", "video_id": "V01"}`。手工时间线的每条 `visuals` 再填相应的 `"script_segment": "S1"`。手工模式按实际时间排序的 `captions` 与定稿段落一一对应，`text` 使用对应的 `spoken` 原文。自动配镜按短句拆分后合并核对同一段原文。编译会锁定脚本文件指纹、视频号、规范信息和段落事实编号。实际时长以定稿配音和锁定时间线为准。逐段的实拍证据、语义替代和缺口仍按源镜头时间窗核对。
+
 ```powershell
-auto-cut compile --library ./项目/工作台导入/shot_library.json --plan ./work/edit-plan.json --output ./work/job.json
-auto-cut draft --job ./work/job.json --output-root ./work/drafts --validate-only
-auto-cut draft --job ./work/job.json --output-root ./work/drafts
+auto-cut compile --library "$batch/工作台导入/shot_library.json" --plan "$batch/edit-plan.json" --output "$batch/job.json"
+auto-cut draft --job "$batch/job.json" --validate-only
+auto-cut draft --job "$batch/job.json"
 ```
 
-已有兼容的 `job.json` 可直接使用 `draft`。生成后自动离线核对工程路径、ID、画布、时长、封面和内嵌媒体哈希，并对照构建输入逐段检查素材引用、时间线、原片入点、音量与字幕文本。`verification.json` 中的 `offline_verified: true` 表示 Auto-Cut 内置检查通过。适用[草稿设计规范](draft-design.md)的批次，还应逐条核对本地草稿的原生字幕类型、单行布局字段、不透明度、字体引用和配音对齐。已有 Auto-Cut 草稿可执行 `auto-cut verify --job ./work/job.json --draft-dir ./work/drafts/样稿01` 复查。复查使用锁定的构建输入和可读原片。
+正式生成优先读剪映 `Config/globalSetting` 的 `currentCustomDraftPath`，没有自定义路径时使用已有的本地默认草稿目录。若要覆盖，传入 `--output-root`。不改剪映根索引，不覆盖同名工程。可用命令返回的 `draft_dir` 进行复查。
+
+已有兼容的 `job.json` 可直接使用 `draft`。生成后自动离线核对工程路径、ID、画布、时长、封面和内嵌媒体哈希，并对照构建输入逐段检查素材引用、时间线、原片入点、音量与字幕文本。`verification.json` 中的 `offline_verified: true` 表示 Auto-Cut 内置检查通过。适用[草稿设计规范](draft-design.md)的批次，还应逐条核对本地草稿的原生字幕类型、单行布局字段、不透明度、字体引用和配音对齐。已有 Auto-Cut 草稿可执行 `auto-cut verify --job "$batch/job.json" --draft-dir "$batch/drafts/样稿01"` 复查。复查使用锁定的构建输入和可读原片。
 
 每条做离线验收。离线质量抽查可按已批准的切点从内嵌媒体抽帧、试听旁白或查看独立播放器中的代理。交付状态依据本地核查结果填写。按交付要求迁移工程时，在新位置复查草稿文件及媒体、字体引用。
 
@@ -97,7 +151,7 @@ auto-cut draft --job ./work/job.json --output-root ./work/drafts
 
 ```text
 开工前确认用户指定的 [素材文件夹路径]。路径缺失、无效或不可访问时暂停并请用户提供有效路径。只在该文件夹及其真实子目录内盘点、探测和取样。禁止扫盘、搜索父级或同级目录、跟随链接及目录联接。旧清单的范围外路径仅用于追溯。
-确认指定的 [采样文件夹路径]，不存在则新建。清单、样帧、联系表、临时代理、日志、初检记录和待回看清单均写入该文件夹下的批次目录。若它在素材文件夹内，盘点和取样时跳过它。
+确认指定的仓库外 [采样文件夹路径]，不存在则新建。清单、样帧、联系表、临时代理、日志、初检记录和待回看清单均写入该文件夹下的批次目录。若它在素材文件夹内，盘点和取样时跳过它。
 对指定范围内的原片完成画面初检。核对资产清单和实际显示方向。逐条看前中后联系表，遇到画面变化、遮挡、关键动作或疑点时加密取样。逐条写主体、动作、场景、变化和实际看过的时间点。文件名仅用于定位。证据不足的型号、工序、结果或声音保留为疑点。
 产出初检记录、证据路径和待回看问题。把技术盘点、取样和判读分开统计。确实看过画面的记录才标 inspected。完成初检后交接第二轮。
 ```

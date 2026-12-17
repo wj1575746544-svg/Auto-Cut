@@ -1,13 +1,14 @@
 """Command-line entry point for Auto-Cut."""
 
 import argparse
+from importlib import metadata
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-from . import media, workflow
+from . import draft_defaults, media, workflow
 
 
 def path(value):
@@ -45,8 +46,6 @@ def sample(args):
 
 
 def archive(args):
-    if not args.project.is_dir() or not args.source.is_dir():
-        raise ValueError("Archive needs an existing, explicitly selected project and batch directory")
     return workflow.archive(args.project, args.source, args.phase, args.batch)
 
 
@@ -62,6 +61,10 @@ def build(args):
     return workflow.draft(args.job, args.output_root, args.validate_only)
 
 
+def build_batch(args):
+    return workflow.batch(args.library, args.plan, args.output, args.output_root, args.validate_only)
+
+
 def verify(args):
     job, _ = workflow.validated_job(workflow.read(args.job))
     return workflow.verify_draft(job, args.draft_dir)
@@ -71,11 +74,24 @@ def doctor(_args):
     result = {name: media.binary(name) for name in ("ffmpeg", "ffprobe")}
     for name in result:
         media.run(name, ["-version"], timeout=10)
+    try:
+        result["jianying_root"] = str(draft_defaults.draft_root())
+    except (OSError, ValueError) as exc:
+        result["jianying_root_error"] = str(exc)
+    result["caption_font"] = str(draft_defaults.cached_font() or draft_defaults.FONT)
+    result["draft_standard"] = draft_defaults.STANDARD
+    result["audience_voices"] = {k: draft_defaults.VOICES[v] for k, v in draft_defaults.AUDIENCE_VOICES.items()}
+    result["edge_voices"] = draft_defaults.VOICES
+    result["edge_rate"] = draft_defaults.RATE
+    try:
+        result["edge_tts_version"] = metadata.version("edge-tts")
+    except metadata.PackageNotFoundError:
+        result["edge_tts_version"] = None
     return result
 
 
 def parser():
-    options = argparse.ArgumentParser(prog="auto-cut", description="Local video tagging and Jianying draft workflow")
+    options = argparse.ArgumentParser(prog="auto-cut", description="Customer scripts, local video tagging, and Jianying drafts")
     commands = options.add_subparsers(required=True, dest="command")
     commands.add_parser("doctor", help="Check FFmpeg and FFprobe").set_defaults(action=doctor)
     command = commands.add_parser("scan", help="Make a read-only media inventory")
@@ -95,7 +111,7 @@ def parser():
     command.add_argument("--native", action="store_true", help="Keep full-size frames as well as a contact sheet")
     command.set_defaults(action=sample)
     command = commands.add_parser("archive", help="Store one explicitly selected historical batch")
-    command.add_argument("--project", type=path, required=True)
+    command.add_argument("--project", type=Path, required=True, help="Existing output directory outside the repository")
     command.add_argument("--source", type=path, required=True)
     command.add_argument("--phase", type=int, choices=(1, 2), required=True)
     command.add_argument("--batch", required=True, help="YYYY-MM-DD_name")
@@ -105,19 +121,26 @@ def parser():
     command.add_argument("--reviews", type=path, required=True)
     command.add_argument("--shots", type=path)
     command.add_argument("--decisions", type=path)
-    command.add_argument("--output", type=path, required=True)
+    command.add_argument("--output", type=Path, required=True, help="New import directory outside the repository")
     command.add_argument("--project-type", choices=("launch", "ads"), required=True)
     command.set_defaults(action=export)
     command = commands.add_parser("compile", help="Convert a reviewed edit plan to job.json")
     command.add_argument("--library", type=path, required=True)
     command.add_argument("--plan", type=path, required=True)
-    command.add_argument("--output", type=path, required=True)
+    command.add_argument("--output", type=Path, required=True, help="Job file outside the repository")
     command.set_defaults(action=compile_timeline)
     command = commands.add_parser("draft", help="Validate or generate a local Jianying draft")
     command.add_argument("--job", type=path, required=True)
-    command.add_argument("--output-root", type=path, required=True)
+    command.add_argument("--output-root", type=Path, help="Override the detected local Jianying folder")
     command.add_argument("--validate-only", action="store_true")
     command.set_defaults(action=build)
+    command = commands.add_parser("batch", help="Compile narrated plans with shared shot usage and build drafts")
+    command.add_argument("--library", type=path, required=True)
+    command.add_argument("--plan", type=path, required=True, help="JSON array of narrated plans")
+    command.add_argument("--output", type=Path, required=True, help="New directory for jobs and speech")
+    command.add_argument("--output-root", type=Path, help="Override the detected local Jianying folder")
+    command.add_argument("--validate-only", action="store_true", help="Compile audio and jobs without creating drafts")
+    command.set_defaults(action=build_batch)
     command = commands.add_parser("verify", help="Check a generated Jianying draft against its job offline")
     command.add_argument("--job", type=path, required=True)
     command.add_argument("--draft-dir", type=path, required=True)

@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import date
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -14,7 +15,9 @@ from PIL import Image
 
 from ._vendor import build_jianying_draft as builder
 from ._vendor.inspect_assets import sha256
+from . import draft_defaults as defaults, narration, presentation
 from .media import EXTRA_VIDEO, absolute_path, is_link, material_file, material_root
+from .output_paths import external_output
 
 OBSERVED = {"inspected", "sampled_and_reviewed", "first_review_complete"}
 DECISIONS = {"approved", "pending", "reference", "duplicate", "excluded"}
@@ -47,6 +50,7 @@ def clean_label(name):
 
 def sampling_output(value, source_root):
     destination = absolute_path(value)
+    external_output(destination)
     sampling = next((folder for folder in reversed(destination.parents) if folder.name == "采样"), None)
     if sampling is None:
         raise ValueError("Tagging output must be a new subfolder of the designated 采样 folder")
@@ -68,6 +72,7 @@ def sampling_output(value, source_root):
 
 @contextmanager
 def new_folder(destination):
+    destination = external_output(destination)
     if destination.exists() or destination.is_symlink():
         raise ValueError(f"Output already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -180,8 +185,17 @@ def formal_rows(assets, reviewed, shots, decisions, source_root):
             group["grade"] = "B"
         if any((w["in"], w["out"]) == (start, end) for w in group["windows"]):
             raise ValueError(f"Reuse the shot_id for identical source windows: {sid}")
-        group["windows"].append({"in": start, "out": end, "shot_id": sid, "grade": shot["grade"],
-                                 "note": limits, "review_method": shot["review_method"], "evidence": shot.get("evidence")})
+        window = {"in": start, "out": end, "shot_id": sid, "grade": shot["grade"],
+                  "note": limits, "review_method": shot["review_method"], "evidence": shot.get("evidence")}
+        for field in ("scores", "difference", "evidence_verified", "product_complete", "action_end"):
+            if field in shot:
+                window[field] = shot[field]
+        sound = narration.sound_settings({}, shot)
+        if sound["volume"]:
+            if not asset.get("has_audio"):
+                raise ValueError(f"{sid}: sound_duty requires source audio")
+            window.update(sound_duty=sound["sound_duty"], sound_level=sound["sound_level"])
+        group["windows"].append(window)
         group["description"].append(shot["description"])
         group["duty"].append(shot["duty"])
         if limits:
@@ -196,6 +210,7 @@ def formal_rows(assets, reviewed, shots, decisions, source_root):
 
 
 def export(inventory, review_path, shot_path, decision_path, output, project_type):
+    output = external_output(output)
     snapshot = read(inventory)
     scanned = rows(snapshot.get("assets"), "inventory assets")
     ids = [asset["asset_id"] for asset in scanned if asset.get("asset_id")]
@@ -238,11 +253,14 @@ def export(inventory, review_path, shot_path, decision_path, output, project_typ
 
 
 def archive(project, source, phase, label):
+    project = external_output(project)
+    if not project.is_dir() or not source.is_dir():
+        raise ValueError("Archive needs an existing, explicitly selected project and batch directory")
     clean_label(label)
     date.fromisoformat(label[:10])
     if len(label) < 12 or label[10] != "_":
         raise ValueError("Batch label must be YYYY-MM-DD_name")
-    output = project / "历史归档" / PHASES[phase] / label
+    output = external_output(project / "历史归档" / PHASES[phase] / label)
     if output.resolve().is_relative_to(source) or source.is_relative_to(project / "历史归档"):
         raise ValueError("Archive output and source batch must be separate")
     files, linked = [], []
@@ -273,7 +291,47 @@ def archive(project, source, phase, label):
     return {"output": str(output), "files": len(files), "media_at_source": len(linked)}
 
 
-def compile_plan(library, plan_path, output):
+def lock_script(binding, base):
+    if not isinstance(binding, dict):
+        raise ValueError("plan.script must provide file and video_id")
+    source = (base / text(binding.get("file"), "script.file")).resolve()
+    video = text(binding.get("video_id"), "script.video_id")
+    raw = source.read_bytes()
+    bundle = json.loads(raw.decode("utf-8-sig"))
+    if bundle.get("schema") != "auto-cut.customer-scripts/v1":
+        raise ValueError("script.file must be an Auto-Cut 视频脚本.json")
+    matches = [entry for entry in rows(bundle.get("scripts"), "scripts") if entry.get("id") == video]
+    if len(matches) != 1:
+        raise ValueError(f"script.video_id must identify exactly one script: {video}")
+    segments = [{key: part[key] for key in ("id", "spoken", "fact_ids", "visual_status", "kind", "requires_evidence", "claim_type") if key in part}
+                for part in rows(matches[0].get("segments"), f"{video}.segments")]
+    if not segments or len({text(part.get("id"), "script segment ID") for part in segments}) != len(segments):
+        raise ValueError(f"{video} has missing or duplicate script segments")
+    return {"file": str(source), "sha256": hashlib.sha256(raw).hexdigest(), "video_id": video,
+            "standard": bundle.get("standard"), "segments": segments,
+            **{k: matches[0][k] for k in ("audience", "title", "hook") if k in matches[0]}}
+
+
+def verify_script_lock(job):
+    binding = job["script"]
+    segments = rows(binding["segments"], "script.segments")
+    captions = sorted(job.get("captions", []), key=lambda row: seconds(row.get("start"), "caption.start"))
+    if job.get("standard_version") == defaults.STANDARD:
+        captions = [{"text": p["spoken"], "id": p["script_segment"]} for p in job["voice"]]
+        if [c["id"] for c in captions] != [s["id"] for s in segments]:
+            raise ValueError("Script segment order changed")
+    if len(captions) != len(segments):
+        raise ValueError(f"{binding['video_id']} needs one caption per approved script segment")
+    for caption, segment in zip(captions, segments):
+        if caption.get("text") != text(segment.get("spoken"), "script.spoken"):
+            raise ValueError(f"字幕与定稿不一致：{binding['video_id']} / {segment['id']}")
+    segment_ids = {part["id"] for part in segments}
+    for visual in job["visuals"]:
+        if visual.get("script_segment") not in segment_ids:
+            raise ValueError(f"配镜缺少有效的 script_segment：{binding['video_id']}")
+
+
+def approved_shots(library):
     selected = {}
     for group in rows(read(library), "shot_library"):
         if group.get("library") != "official" or group.get("review_status") != "approved" or group.get("excluded"):
@@ -284,9 +342,43 @@ def compile_plan(library, plan_path, output):
                 raise ValueError(f"Duplicate shot: {sid}")
             if window.get("grade", group.get("grade")) in {"A", "B"}:
                 selected[sid] = (group.get("source_path"), window)
-    plan = read(plan_path)
+    return selected
+
+
+def compile_plan(library, plan_path, output, *, plan=None, usage=None, selected=None):
+    output = external_output(output)
+    if output.exists() or output.is_symlink():
+        raise ValueError(f"Output already exists: {output}")
+    if selected is None:
+        selected = approved_shots(library)
+    if plan is None:
+        plan = read(plan_path)
+    if "segments" not in plan or "draft_name" in plan:
+        clean_label(plan.get("draft_name"))
     job = {key: plan[key] for key in ("draft_name", "canvas", "voice", "captions", "titles", "style") if key in plan}
     job.update(version=1, visuals=[])
+    if "script" in plan:
+        job["script"] = lock_script(plan["script"], plan_path.parent)
+    if "segments" in plan:
+        if usage is None:
+            usage = narration.Usage()
+            usage.anticipate([plan])
+            try:
+                history = defaults.draft_root()
+            except ValueError:
+                history = None
+            if history:
+                usage.load_history(history)
+        audio = output.with_name(output.stem + "_voice")
+        with new_folder(audio) as stage:
+            narration.arrange(job, plan, selected, plan_path.parent, stage, usage)
+            job, probes = validated_job(job)
+            for item in job["voice"] + job.get("scene", []):
+                item["path"] = str(audio / Path(item["path"]).name)
+        write(output, job)
+        return {"job": str(output), "visuals": len(job["visuals"]), "media_checked": probes,
+                "warnings": job["warnings"],
+                "reused_shots": [s["shot_id"] for s in job["visuals"] if s["prior_shot_uses"]]}
     for index, row in enumerate(rows(plan.get("visuals"), "plan.visuals")):
         sid = text(row.get("shot_id"), f"visuals[{index}].shot_id")
         if sid not in selected:
@@ -298,8 +390,11 @@ def compile_plan(library, plan_path, output):
         duration = seconds(row.get("duration"), f"{sid}.duration")
         if not duration or in_point < begin or in_point + duration > end + 1e-8:
             raise ValueError(f"Timeline exceeds the approved window: {sid}")
-        job["visuals"].append({"path": path, "source_start": in_point, "duration": duration,
-                               "start": seconds(row.get("start"), f"{sid}.start"), "volume": 0.0})
+        visual = {"path": path, "source_start": in_point, "duration": duration, "shot_id": sid,
+                  "start": seconds(row.get("start"), f"{sid}.start"), **narration.sound_settings(window, row)}
+        if "script" in job:
+            visual["script_segment"] = row.get("script_segment")
+        job["visuals"].append(visual)
     for item in job.get("voice", []):
         item["path"] = str((plan_path.parent / item["path"]).resolve())
     job, probes = validated_job(job)
@@ -307,16 +402,43 @@ def compile_plan(library, plan_path, output):
     return {"job": str(output), "visuals": len(job["visuals"]), "media_checked": probes}
 
 
+def batch(library, plan_path, output, root=None, validate_only=False):
+    plans = rows(read(plan_path), "batch plans")
+    if not plans or any("segments" not in p for p in plans):
+        raise ValueError("Provide narrated plans")
+    output = external_output(output)
+    selected, usage = approved_shots(library), narration.Usage()
+    usage.anticipate(plans)
+    if root is not None or not validate_only:
+        root = external_output(root or defaults.draft_root()).resolve()
+        usage.load_history(root)
+    else:
+        try:
+            usage.load_history(defaults.draft_root())
+        except ValueError:
+            pass
+    output.mkdir(parents=True, exist_ok=False)
+    jobs = [compile_plan(library, plan_path, output / f"{i:03}.json", plan=p, usage=usage, selected=selected)
+            for i, p in enumerate(plans, 1)]
+    for entry in jobs:
+        entry.update(draft(Path(entry["job"]), root, validate_only))
+    write(output / "batch.json", jobs)
+    return {"output": str(output), "projects": jobs}
+
+
 def validated_job(job):
     clean_label(job.get("draft_name"))
-    for kind in ("visuals", "voice", "captions", "titles"):
+    for kind in ("visuals", "voice", "captions", "titles", *defaults.EXTRA_TRACKS):
         for row in rows(job.get(kind, []), kind):
             for field in ("start", "duration", "source_start", "volume"):
                 if field in row and row[field] is not None:
                     row[field] = seconds(row[field], f"{kind}.{field}")
+    if "script" in job:
+        verify_script_lock(job)
     job, errors, probes = builder.validate_job(job)
     if errors:
         raise ValueError("\n".join(errors))
+    narration.check_timing(job, probes)
     return job, len(probes)
 
 
@@ -326,6 +448,10 @@ def verify_draft(job, out):
     content = read(out / "draft_content.json")
     meta = read(out / "draft_meta_info.json")
     name = job["draft_name"]
+    if job.get("standard_version") == defaults.STANDARD:
+        if not re.fullmatch(re.escape(name.rsplit("_V", 1)[0]) + r"_V\d{2,}", out.name):
+            raise ValueError("Wrong versioned project name")
+        name = out.name
     if (not content["id"] or content["id"] != meta["draft_id"] or content["id"] != manifest["draft_id"]
         or name != meta["draft_name"] or name != manifest["draft_name"] or name != out.name):
         raise ValueError("Draft name or ID does not match")
@@ -355,6 +481,9 @@ def verify_draft(job, out):
 
     specs = {"visuals": ("主画面", "video", "videos"), "voice": ("旁白", "audio", "audios"),
              "captions": ("基础字幕", "text", "texts"), "titles": ("段落标题", "text", "texts")}
+    for key, label in defaults.EXTRA_TRACKS.items():
+        if job.get(key):
+            specs[key] = (label, "audio", "audios") if key == "scene" else (label, "text", "texts")
     tracks = rows(content["tracks"], "draft tracks")
     by_name = {track["name"]: track for track in tracks}
     if len(tracks) != len(by_name) or by_name.keys() != {spec[0] for key, spec in specs.items() if job[key]}:
@@ -388,8 +517,27 @@ def verify_draft(job, out):
             if material is None:
                 raise ValueError(f"Draft material ID is missing: {context}")
             if kind == "text":
-                if json.loads(material["content"])["text"] != str(expected["text"]):
+                body = json.loads(material["content"])
+                if body["text"] != str(expected["text"]):
                     raise ValueError(f"Draft text does not match: {context}")
+                if job.get("standard_version") == defaults.STANDARD:
+                    if key == "captions" and material.get("line_max_width") != defaults.CAPTION_WIDTH:
+                        raise ValueError(f"Incorrect caption width: {context}")
+                    if key in defaults.MARKETING and (material["type"] != "text" or
+                                                      not material.get("background_color")):
+                        raise ValueError(f"Missing editable marketing label: {context}")
+                if key == "captions" and manifest.get("caption_font"):
+                    size = job.get("style", {}).get("caption_size", defaults.CAPTION_SIZE)
+                    if (material.get("font_name") != defaults.FONT or material["type"] != "subtitle"
+                            or material["line_feed"] or material["force_apply_line_max_width"] or not body["styles"]):
+                        raise ValueError(f"Draft subtitle layout mismatch: {context}")
+                    for run in body["styles"]:
+                        font = run.get("font", {})
+                        if (font.get("id") != defaults.FONT_ID or run["size"] != float(size)
+                                or run.get("strokes")
+                                or font.get("path") != material["font_path"]
+                                or (manifest["caption_font_embedded"] and Path(font["path"]) not in assets)):
+                            raise ValueError(f"Draft subtitle style mismatch: {context}")
                 continue
             source = Path(expected["path"])
             if source not in fingerprints:
@@ -404,20 +552,32 @@ def verify_draft(job, out):
 
     if content["duration"] != end or meta["tm_duration"] != end or round(manifest["duration_seconds"] * 1_000_000) != end:
         raise ValueError("Draft total duration does not match")
-    return {"valid": True, "draft_name": name, "draft_dir": str(out), "manifest": str(manifest_path),
-            "duration_us": end, "track_counts": counts, "embedded_assets_checked": len(assets),
-            "verification": "structure_passed_editor_not_opened", "offline_verified": True}
+    result = {"valid": True, "draft_name": name, "draft_dir": str(out), "manifest": str(manifest_path),
+              "duration_us": end, "track_counts": counts, "embedded_assets_checked": len(assets),
+              "verification": "structure_passed_editor_not_opened", "offline_verified": True}
+    if binding := job.get("script"):
+        result["script"] = {key: binding[key] for key in ("video_id", "sha256", "standard")}
+    return result
 
 
-def draft(job_path, root, validate_only):
+def draft(job_path, root=None, validate_only=False):
+    if root is not None:
+        root = external_output(root).resolve()
     job, probes = validated_job(read(job_path))
     result = {"valid": True, "draft_name": job["draft_name"], "media_checked": probes}
     if validate_only:
         return result
-    out = root / job["draft_name"]
+    if root is None:
+        root = defaults.draft_root()
+    if job.get("standard_version") == defaults.STANDARD:
+        job["draft_name"] = presentation.next_version(job["draft_name"], root)
+    out = external_output(root / job["draft_name"])
     if out.exists() or out.is_symlink():
         raise ValueError(f"Draft already exists: {out}")
     out = builder.build(job, root)
     result.update(verify_draft(job, out))
+    if job.get("standard_version") == defaults.STANDARD:
+        result.update(generated_on=date.today().isoformat(), shot_keys=[c["shot_key"] for c in job["visuals"]],
+                      warnings=job["warnings"])
     write(out / "verification.json", result)
     return result

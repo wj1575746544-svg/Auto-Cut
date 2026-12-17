@@ -1,6 +1,9 @@
 ﻿#Requires -Version 5.1
 [CmdletBinding()]
-param([switch]$SmokeTest)
+param(
+    [Parameter(Mandatory = $true)][string]$InstallRoot,
+    [switch]$SmokeTest
+)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -12,13 +15,34 @@ if ($PSVersionTable.PSVersion.Major -eq 5) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
 }
 
-$toolRoot = Join-Path $PSScriptRoot '.autocut-tools'
+$InstallRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallRoot)
+$sourceRoot = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
+if ($InstallRoot.TrimEnd('\').Equals($sourceRoot, [StringComparison]::OrdinalIgnoreCase) -or
+    $InstallRoot.StartsWith($sourceRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw '请指定仓库外的 -InstallRoot。'
+}
+for ($parent = [IO.DirectoryInfo]::new($InstallRoot); $null -ne $parent; $parent = $parent.Parent) {
+    if (Test-Path -LiteralPath (Join-Path $parent.FullName '.git')) {
+        throw '请指定仓库外的 -InstallRoot。'
+    }
+    if ($parent.Exists -and ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw '安装目录及其上级目录须为实体目录。'
+    }
+}
+
+$toolRoot = Join-Path $InstallRoot '.autocut-tools'
 $pythonHome = Join-Path $toolRoot 'python-3.13.17'
 $portablePython = Join-Path $pythonHome 'python.exe'
 $ffmpegHome = Join-Path $toolRoot 'ffmpeg'
 $ffmpegBin = Join-Path $ffmpegHome 'bin'
-$venvRoot = Join-Path $PSScriptRoot '.venv'
+$venvRoot = Join-Path $InstallRoot '.venv'
 $venvPython = Join-Path $venvRoot 'Scripts\python.exe'
+foreach ($folder in $toolRoot, $venvRoot) {
+    if ((Test-Path -LiteralPath $folder) -and
+        ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "工具和虚拟环境目录须为实体目录：$folder"
+    }
+}
 
 function Test-Executable([string]$Executable, [string[]]$Arguments) {
     try {
@@ -63,7 +87,7 @@ function Install-Archive([string]$Name, [string[]]$Urls, [string]$Sha256, [strin
     $destinationPath = [IO.Path]::GetFullPath($Destination)
     foreach ($path in $stagePath, $destinationPath) {
         if (-not $path.StartsWith($rootPath, [StringComparison]::OrdinalIgnoreCase)) {
-            throw "安装路径不在项目工具目录内：$path"
+            throw "安装路径不在指定的工具目录内：$path"
         }
     }
     [IO.Directory]::CreateDirectory($stagePath) | Out-Null
@@ -157,18 +181,30 @@ try {
         if (-not (Test-MediaTools)) { throw "无法运行 $ffmpegBin 中的 FFmpeg 和 ffprobe。" }
     }
 
-    & $venvPython -m pip install "$PSScriptRoot[draft]"
-    if ($LASTEXITCODE -ne 0) { throw '安装 Auto-Cut 或 Python 包失败。' }
+    $stage = Join-Path $toolRoot ('.build-' + [guid]::NewGuid().ToString('N'))
+    if (-not ([IO.Path]::GetFullPath($stage).StartsWith($toolRoot.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase))) {
+        throw '构建目录须在指定的工具目录内。'
+    }
+    [IO.Directory]::CreateDirectory($stage) | Out-Null
+    try {
+        foreach ($name in 'pyproject.toml', 'README.md', 'auto_cut') {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $stage -Recurse
+        }
+        & $venvPython -m pip --cache-dir (Join-Path $toolRoot 'pip-cache') install "$stage[draft]"
+        if ($LASTEXITCODE -ne 0) { throw '安装 Auto-Cut 或 Python 包失败。' }
+    } finally {
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
     & $venvPython -m pip check
     if ($LASTEXITCODE -ne 0) { throw 'Python 包依赖检查失败。' }
     & (Join-Path $venvRoot 'Scripts\auto-cut.exe') doctor
     if ($LASTEXITCODE -ne 0) { throw 'Auto-Cut 环境检查失败。' }
 
     if ($SmokeTest) {
-        & $venvPython -X utf8 (Join-Path $PSScriptRoot 'tests\smoke.py')
+        & $venvPython -B -X utf8 (Join-Path $PSScriptRoot 'tests\smoke.py')
         if ($LASTEXITCODE -ne 0) { throw '本地草稿流程测试失败。' }
     }
-    Write-Host 'Auto-Cut 已就绪。命令入口为 .\.venv\Scripts\auto-cut.exe。'
+    Write-Host "Auto-Cut 已就绪。命令入口为 $(Join-Path $venvRoot 'Scripts\auto-cut.exe')。"
 } finally {
     $lock.Dispose()
 }

@@ -12,7 +12,7 @@ from PIL import Image
 
 
 def cli(*args, ok=True):
-    completed = subprocess.run([sys.executable, "-X", "utf8", "-m", "auto_cut", *map(str, args)],
+    completed = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "auto_cut", *map(str, args)],
                                capture_output=True, encoding="utf-8")
     if (completed.returncode == 0) != ok:
         raise AssertionError((args, completed.returncode, completed.stdout, completed.stderr))
@@ -31,6 +31,10 @@ def test(root):
     cli("doctor")
     raw = root / "原片"
     raw.mkdir()
+    repository = Path(__file__).resolve().parents[1]
+    blocked = repository / root.name / "采样" / "初检"
+    assert "outside the repository" in cli("scan", raw, "--output", blocked, ok=False)
+    assert not blocked.exists()
     nested = raw / "同批子目录"
     nested.mkdir()
     video = nested / "样板.mp4"
@@ -155,7 +159,9 @@ def test(root):
     assert result["verification"] == "structure_passed_editor_not_opened"
     draft_dir = Path(result["draft_dir"])
     report = read(draft_dir / "verification.json")
-    assert report["offline_verified"] and report["embedded_assets_checked"] == 2
+    manifest = read(Path(result["manifest"]))
+    assert report["offline_verified"] and report["embedded_assets_checked"] == 2 + int(manifest["caption_font_embedded"])
+    assert manifest["caption_font"] == "CC-Glee"
     assert report["track_counts"] == {"visuals": 2, "voice": 1, "captions": 1, "titles": 1}
     verify = ["verify", "--job", job, "--draft-dir", draft_dir]
     assert cli(*verify)["offline_verified"]
@@ -171,6 +177,8 @@ def test(root):
     assert "Draft source timing" in cli(*verify, ok=False)
     source_range["start"] -= 1_000
     text_material = picture["materials"]["texts"][0]
+    style = json.loads(text_material["content"])["styles"][0]
+    assert style["size"] == 10 and not style["strokes"] and style["font"]["id"] == "7428153662695805478"
     correct_text = text_material["content"]
     text_material["content"] = json.dumps({**json.loads(correct_text), "text": "错字幕"})
     save(content, picture)
@@ -185,6 +193,35 @@ def test(root):
     assert "Embedded asset verification failed" in cli(*verify, ok=False)
     media.write_bytes(data)
     assert cli(*verify)["offline_verified"]
+
+    script_file = root / "视频脚本.json"
+    spoken = [f"第 {part} 段字幕" for part in range(1, 7)]
+    save(script_file, {"schema": "auto-cut.customer-scripts/v1", "standard": {"sha256": "f" * 64},
+                       "scripts": [{"id": "V01", "segments": [
+                           {"id": f"S{i}", "spoken": line, "fact_ids": ["F001"] if i == 3 else []}
+                           for i, line in enumerate(spoken, 1)
+                       ]}]})
+    script.update(draft_name="定稿绑定样稿", script={"file": script_file.name, "video_id": "V01"},
+                  captions=[{"start": index * 0.25, "duration": 0.25, "text": line}
+                            for index, line in enumerate(spoken)])
+    script["visuals"][0]["script_segment"] = "S2"
+    script["visuals"][1]["script_segment"] = "S5"
+    bound_job = root / "bound-job.json"
+    compile_bound = ["compile", "--library", current / "shot_library.json", "--plan", plan, "--output", bound_job]
+    script["captions"][0]["text"] = "偏离定稿"
+    save(plan, script)
+    assert "字幕与定稿不一致" in cli(*compile_bound, ok=False)
+    assert not bound_job.exists()
+    script["captions"][0]["text"] = spoken[0]
+    save(plan, script)
+    cli(*compile_bound)
+    locked = read(bound_job)["script"]
+    assert locked["segments"][2]["fact_ids"] == ["F001"]
+    assert len(locked["sha256"]) == 64
+    result = cli("draft", "--job", bound_job, "--output-root", drafts)
+    assert result["track_counts"]["captions"] == 6
+    assert result["script"]["video_id"] == "V01"
+    assert cli("verify", "--job", bound_job, "--draft-dir", result["draft_dir"])["script"]["sha256"] == locked["sha256"]
 
 
 if __name__ == "__main__":

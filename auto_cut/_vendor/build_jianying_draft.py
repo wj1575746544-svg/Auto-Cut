@@ -12,8 +12,16 @@ import shutil
 import subprocess
 import time
 import uuid
+import wave
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
+
+if __package__:
+    from .. import draft_defaults as defaults, presentation
+else:
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from auto_cut import draft_defaults as defaults, presentation
 
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
@@ -133,7 +141,7 @@ def validate_job(job: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str], Dict[s
         if canvas[field] <= 0:
             errors.append(f"canvas.{field} 必须大于 0")
 
-    for key in ("visuals", "voice", "captions", "titles"):
+    for key in ("visuals", "voice", "captions", "titles", *defaults.EXTRA_TRACKS):
         value = job.setdefault(key, [])
         if not isinstance(value, list):
             errors.append(f"{key} 必须是数组")
@@ -142,7 +150,7 @@ def validate_job(job: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str], Dict[s
         errors.append("visuals 至少需要一个片段")
 
     probes: Dict[str, Dict[str, Any]] = {}
-    for label in ("visuals", "voice"):
+    for label in ("visuals", "voice", "scene"):
         for index, item in enumerate(job[label]):
             context = f"{label}[{index}]"
             raw_path = item.get("path")
@@ -159,7 +167,7 @@ def validate_job(job: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str], Dict[s
                 errors.append(f"{context}.path 不存在：{path}")
                 continue
             kind = media_kind(path)
-            expected = {"visuals": {"image", "video"}, "voice": {"audio"}}[label]
+            expected = {"visuals": {"image", "video"}, "voice": {"audio"}, "scene": {"audio"}}[label]
             if kind not in expected:
                 errors.append(f"{context}.path 类型不支持：{path.suffix}")
                 continue
@@ -177,7 +185,7 @@ def validate_job(job: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str], Dict[s
                 if source_duration is not None:
                     item["duration"] = max(0.0, source_duration - source_start)
 
-    for label in ("visuals", "voice", "captions", "titles"):
+    for label in ("visuals", "voice", "captions", "titles", *defaults.EXTRA_TRACKS):
         validate_timeline(job[label], label, errors)
 
     for index, item in enumerate(job["visuals"]):
@@ -199,7 +207,7 @@ def validate_job(job: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str], Dict[s
                 f"visuals[{index}] 越过源视频结尾：需要 {source_start + duration:.3f}s，源时长 {source_duration:.3f}s"
             )
 
-    for index, item in enumerate(job["voice"]):
+    for index, item in enumerate(job["voice"] + job["scene"]):
         path_text = item.get("path")
         if not path_text or path_text not in probes:
             continue
@@ -210,7 +218,7 @@ def validate_job(job: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str], Dict[s
                 f"voice[{index}] 目标时长 {duration:.3f}s 超过音频真实时长 {source_duration:.3f}s"
             )
 
-    for label in ("captions", "titles"):
+    for label in ("captions", "titles", *defaults.MARKETING):
         for index, item in enumerate(job[label]):
             if not str(item.get("text", "")).strip():
                 errors.append(f"{label}[{index}].text 不能为空")
@@ -322,17 +330,22 @@ def build(job: Dict[str, Any], output_root: Path) -> Path:
     for item in job["visuals"]:
         source = Path(item["path"])
         copied[str(source)] = str(copy_asset(source, visual_dir))
-    for item in job["voice"]:
+    for item in job["voice"] + job.get("scene", []):
         source = Path(item["path"])
         copied[str(source)] = str(copy_asset(source, audio_dir))
 
     track_specs = [draft.TrackSpec(draft.TrackType.video, "主画面")]
     if job["voice"]:
         track_specs.append(draft.TrackSpec(draft.TrackType.audio, "旁白"))
+    embedded_font = None
     if job["captions"]:
         track_specs.append(draft.TrackSpec(draft.TrackType.text, "基础字幕"))
     if job["titles"]:
         track_specs.append(draft.TrackSpec(draft.TrackType.text, "段落标题"))
+    for key, label in defaults.EXTRA_TRACKS.items():
+        if job.get(key):
+            kind = draft.TrackType.audio if key == "scene" else draft.TrackType.text
+            track_specs.append(draft.TrackSpec(kind, label))
     script.append_tracks(track_specs)
 
     material_cache: Dict[str, Any] = {}
@@ -356,29 +369,34 @@ def build(job: Dict[str, Any], output_root: Path) -> Path:
             "主画面",
         )
 
-    for item in sorted(job["voice"], key=lambda value: float(value["start"])):
-        embedded = Path(copied[item["path"]])
-        script.add_segment(
-            draft.AudioSegment(
-                str(embedded),
-                seconds_range(draft, float(item["start"]), float(item["duration"])),
-                volume=float(item.get("volume", 1.0)),
-            ),
-            "旁白",
-        )
+    for group, label in (("voice", "旁白"), ("scene", "现场声")):
+        for item in sorted(job.get(group, []), key=lambda value: float(value["start"])):
+            embedded = Path(copied[item["path"]])
+            audio = draft.AudioMaterial(str(embedded))
+            if embedded.suffix.lower() == ".wav" and job.get("narration_timing"):
+                # MediaInfo rounds WAV duration to milliseconds. Preserve fractional frames.
+                with wave.open(str(embedded), "rb") as stream:
+                    audio.duration = math.ceil(stream.getnframes() * 1_000_000 / stream.getframerate())
+            script.add_segment(
+                draft.AudioSegment(
+                    audio,
+                    seconds_range(draft, float(item["start"]), float(item["duration"])),
+                    volume=float(item.get("volume", 1.0)),
+                ),
+                label,
+            )
 
     style = job.get("style", {})
     if job["captions"]:
         caption_style = draft.TextStyle(
-            size=float(style.get("caption_size", 16.0)),
+            size=float(style.get("caption_size", defaults.CAPTION_SIZE)),
             bold=True,
             color=(1.0, 1.0, 1.0),
             align=1,
-            auto_wrapping=True,
-            max_line_width=0.86,
+            auto_wrapping=False,
+            max_line_width=defaults.CAPTION_WIDTH,
         )
-        caption_clip = draft.ClipSettings(transform_y=float(style.get("caption_y", -0.72)))
-        caption_border = draft.TextBorder(color=(0.0, 0.0, 0.0), width=36.0)
+        caption_clip = draft.ClipSettings(transform_y=float(style.get("caption_y", defaults.CAPTION_Y)))
         for item in sorted(job["captions"], key=lambda value: float(value["start"])):
             script.add_segment(
                 draft.TextSegment(
@@ -386,8 +404,7 @@ def build(job: Dict[str, Any], output_root: Path) -> Path:
                     seconds_range(draft, float(item["start"]), float(item["duration"])),
                     style=caption_style,
                     clip_settings=caption_clip,
-                    border=caption_border,
-                    shadow=draft.TextShadow(alpha=0.42, diffuse=24.0, distance=3.0, angle=-45.0),
+                    shadow=draft.TextShadow(),
                 ),
                 "基础字幕",
             )
@@ -423,9 +440,49 @@ def build(job: Dict[str, Any], output_root: Path) -> Path:
                 "段落标题",
             )
 
+    for group, preset in defaults.MARKETING.items():
+        if not job.get(group):
+            continue
+        look = {**preset, **style.get(group, {})}
+        for item in job.get(group, []):
+            script.add_segment(
+                draft.TextSegment(
+                    item["text"], seconds_range(draft, item["start"], item["duration"]),
+                    style=draft.TextStyle(size=float(look["size"]), bold=True, color=(0., 0., 0.),
+                                          align=1, auto_wrapping=True, max_line_width=.82),
+                    clip_settings=draft.ClipSettings(transform_y=float(look["y"])),
+                    background=draft.TextBackground(color=look["background"], style=1, alpha=1.,
+                                                    round_radius=.45 if group == "cta" else .16,
+                                                    height=.16, width=.08)),
+                defaults.EXTRA_TRACKS[group],
+            )
+
     script.save()
     content_path = draft_path / "draft_content.json"
     info_path = draft_path / "draft_info.json"
+    content = load_json(content_path)
+    if job["captions"]:
+        font = defaults.cached_font()
+        embedded_font = copy_asset(font, draft_path / "assets" / "fonts") if font else None
+        font_ref = {"id": defaults.FONT_ID, "path": str(embedded_font) if embedded_font else ""}
+        track = next(t for t in content["tracks"] if t["name"] == "基础字幕")
+        captions = {s["material_id"] for s in track["segments"]}
+        ids = {m["id"] for group in content["materials"].values() if isinstance(group, list)
+               for m in group if isinstance(m, dict) and "id" in m}
+        for segment in track["segments"]:
+            segment["extra_material_refs"] = [ref for ref in segment["extra_material_refs"] if ref in ids]
+        for material in content["materials"]["texts"]:
+            if material["id"] not in captions:
+                material["type"] = "text"
+                continue
+            body = json.loads(material["content"])
+            for run in body["styles"]:
+                # Jianying 12.1 reads 0.15 as 15% blur. Avoid library-specific conversions.
+                run.update(font=font_ref, strokes=[], shadows=[defaults.SHADOW])
+            material.update(type="subtitle", font_name=defaults.FONT, font_path=font_ref["path"],
+                            line_feed=0, force_apply_line_max_width=False, line_spacing=0,
+                            content=json.dumps(body, ensure_ascii=False))
+        content_path.write_text(json.dumps(content, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     shutil.copy2(content_path, info_path)
 
     first_visual = min(job["visuals"], key=lambda value: float(value["start"]))
@@ -433,13 +490,16 @@ def build(job: Dict[str, Any], output_root: Path) -> Path:
     cover_embedded = Path(copied.get(str(cover_original), str(cover_original)))
     cover_start = float(first_visual.get("source_start", 0.0)) if str(cover_original) == first_visual["path"] else 0.0
     cover_path = draft_path / "draft_cover.jpg"
-    make_cover(cover_embedded, cover_path, cover_start)
+    cover_frame = None
+    if job.get("standard_version") == defaults.STANDARD:
+        cover_frame = presentation.select_cover(job, copied, cover_path, make_cover)
+    else:
+        make_cover(cover_embedded, cover_path, cover_start)
 
-    content = load_json(content_path)
     duration_us = int(content.get("duration") or 0)
     meta_path = draft_path / "draft_meta_info.json"
     meta = load_json(meta_path)
-    now_seconds = int(time.time())
+    now_us = time.time_ns() // 1000
     meta.update(
         {
             "draft_cover": str(cover_path),
@@ -447,8 +507,8 @@ def build(job: Dict[str, Any], output_root: Path) -> Path:
             "draft_id": draft_id,
             "draft_name": job["draft_name"],
             "draft_root_path": str(output_root),
-            "tm_draft_create": now_seconds,
-            "tm_draft_modified": now_seconds,
+            "tm_draft_create": now_us,
+            "tm_draft_modified": now_us,
             "tm_duration": duration_us,
         }
     )
@@ -457,12 +517,17 @@ def build(job: Dict[str, Any], output_root: Path) -> Path:
     embedded_files = sorted(path for path in (draft_path / "assets").rglob("*") if path.is_file())
     manifest = {
         "version": 1,
+        "caption_font": defaults.FONT if job["captions"] else None,
+        "caption_font_embedded": bool(embedded_font),
         "draft_name": job["draft_name"],
         "draft_id": draft_id,
         "draft_dir": str(draft_path),
         "duration_seconds": round(duration_us / 1_000_000, 6),
         "canvas": {"width": width, "height": height, "fps": fps},
+        "cover_frame": cover_frame,
+        "standard_version": job.get("standard_version"),
         "track_counts": {
+            **{key: len(job[key]) for key in defaults.EXTRA_TRACKS if job.get(key)},
             "visuals": len(job["visuals"]),
             "voice": len(job["voice"]),
             "captions": len(job["captions"]),
