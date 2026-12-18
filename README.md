@@ -6,6 +6,8 @@ Auto-Cut 可以从客户资料生成有原文依据的剪辑脚本，也可以�
 
 ## 从客户资料到剪映草稿
 
+首次使用请先[安装](#安装)，再按[快速操作](#快速操作)分步执行。全流程有两次人工确认，分别是选题和文案。
+
 1. **核对事实。** 用 `distill` 从产品手册、规格表等资料提取客户事实，核对原文、适用范围和冲突项。已有 `客户知识.json` 可直接复用。
 2. **确认选题。** `script` 围绕采购角色和买家问题生成目标数量三倍的候选，按六项指标评分、去重。查看评分表，确认本批选题。
 3. **确认文案。** 用 `--approve-topics` 生成六段式双语待审稿，核对证据、口播和画面要求。用 `--approve-scripts` 确认定稿，生成拍摄清单和配镜计划。
@@ -38,17 +40,50 @@ py -3.11 -B -m auto_cut doctor
 
 从源码运行时使用 `-B`，避免把 Python 字节码缓存写入仓库。在已安装 Auto-Cut 的环境也可直接调用 `auto-cut`。
 
-## 从客户资料生成脚本
+## 快速操作
+
+在同一个 PowerShell 窗口中分步执行。将工具目录、批次目录和输入文件换成实际路径。每次运行的 `--output` 都要指向新目录。先登录 Codex CLI，读取原始资料还需 Node.js 和本地 My Wiki。只使用获准交给模型及在线配音服务的内容。
+
+### 从客户资料生成脚本
+
+**1. 检查环境，提取事实。** 用 `doctor` 核对剪映草稿目录。已有 `客户知识.json` 时跳过 `distill`，在下一步指定现有文件。
 
 ```powershell
+$env:Path = "D:/Auto-Cut-本地/工具/.venv/Scripts;$env:Path"
 $batch = "D:/Auto-Cut-本地/批次01"
+auto-cut doctor
 auto-cut distill "$batch/输入/客户基础信息.csv" "$batch/输入/产品手册.pdf" --output "$batch/客户资料"
+```
+
+**2. 生成候选选题。** 核对客户知识中的引文和冲突项后运行。已有正式镜头库时，可在命令末尾加 `--library "$batch/工作台导入/shot_library.json"`。
+
+```powershell
 auto-cut script --knowledge "$batch/客户资料/客户知识.json" --output "$batch/01选题"
-# 阅读评分表，确认选题后执行
+```
+
+**3. 确认选题后写稿。** 打开 `01选题/候选选题及评分.xlsx`，确认推荐清单后执行。
+
+```powershell
 auto-cut script --approve-topics "$batch/01选题/选题方案.json" --output "$batch/02审稿"
-# 审核整批文案后执行
+```
+
+**4. 确认文案后定稿。** 审阅 `02审稿/待审脚本.md` 和 `文案审核报告.md`，核对采购问题、证据和口播后执行。
+
+```powershell
 auto-cut script --approve-scripts "$batch/02审稿/待审脚本.json" --output "$batch/03定稿"
 ```
+
+### 从定稿生成剪映草稿
+
+**5. 补齐镜头并批量生成。** 按 `03定稿/集中拍摄清单.xlsx` 和 `素材缺口.json` 核对画面。没有正式镜头库时，按[素材复核与导出流程](docs/workflow.md)生成 `shot_library.json`。在 `03定稿/素材匹配计划.json` 填好客户名 `client`，确保每段 `shots` 都有已审核、已评分的候选镜头，并将计划与 `视频脚本.json` 放在同一目录。
+
+```powershell
+auto-cut batch --library "$batch/工作台导入/shot_library.json" --plan "$batch/03定稿/素材匹配计划.json" --output "$batch/04配音与任务"
+```
+
+打开 `04配音与任务/batch.json`，逐条查看 `draft_dir` 和 `offline_verified`。草稿保存在剪映目录。若只想先配音和预检，在上述命令末尾加 `--validate-only`，通过后可用 `auto-cut draft --job "$batch/04配音与任务/001.json"` 生成第一条，无需重新配音。
+
+## 文案生成选项
 
 `distill` 生成 `客户知识.json`，可先核对原文引文、规格冲突和待确认项。也可把原始资料传给 `auto-cut script` 完成蒸馏与首轮选题。默认 B 端流程先生成三倍候选选题，确认选题后编写待审稿，确认文案后交付 `视频脚本.json` 和 `视频脚本.md`。详见[采购需求驱动的三种模式与本地拆解报告接口](docs/b2b-workflow.md)。
 
