@@ -96,7 +96,8 @@ class CustomerScriptEvidenceTests(unittest.TestCase):
                 result = distill.action(distill)
                 self.assertEqual(model.call_count, 1)
             saved = Path(result["knowledge"])
-            self.assertEqual(list(knowledge_dir.iterdir()), [saved])
+            self.assertEqual({p.name for p in knowledge_dir.iterdir()},
+                             {saved.name, "素材识别库.json", "素材识别指南.md"})
             content = saved.read_bytes()
 
             script_dir = root / "scripts"

@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from . import customer_knowledge, customer_scripts, draft_defaults, media, workflow
+from . import customer_knowledge, customer_scripts, draft_defaults, media, recognition, workflow
 
 
 def path(value):
@@ -20,16 +20,26 @@ def inspect(args):
     output, sampling = workflow.sampling_output(args.output, root)
     media.binary("ffprobe")
     previous = workflow.read(args.previous) if args.previous else {}
+    index = recognition.build(customer_knowledge.read_knowledge(args.knowledge)[0]) if args.knowledge else None
     with workflow.new_folder(output) as stage:
         inventory = media.scan(root, previous, sampling)
+        if index:
+            inventory["recognition"] = index
+            recognition.save(stage, index)
         workflow.write(stage / "inventory.json", inventory)
         skeleton = [
             {"asset_id": row["asset_id"], "inspection_status": "not_checked",
              "description": "待判读", "sample_seconds": []}
             for row in inventory["assets"] if row["kind"] == "video" and row["status"] == "probed"
         ]
+        if index:
+            for row in skeleton:
+                row["recognition"] = []
         workflow.write(stage / "reviews.template.json", skeleton)
-    return {"output": str(output), **inventory["summary"]}
+    result = {"output": str(output), **inventory["summary"]}
+    if index:
+        result.update(recognition_guide=str(output / recognition.GUIDE), recognition_cues=len(index["entries"]))
+    return result
 
 
 def sample(args):
@@ -128,6 +138,7 @@ def parser():
     command.add_argument("source", help="Explicit material subfolder for this batch")
     command.add_argument("--output", required=True, help="New output subfolder inside the designated 采样 folder")
     command.add_argument("--previous", type=path, help="Earlier inventory.json, to preserve source IDs")
+    command.add_argument("--knowledge", type=path, help="Build a tagging guide from this batch's 客户知识.json")
     command.set_defaults(action=inspect)
     command = commands.add_parser("sample", help="Extract a contact sheet and timestamped evidence")
     command.add_argument("source")

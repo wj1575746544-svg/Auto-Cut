@@ -100,10 +100,11 @@ def summary(item):
     return result
 
 
-def catalog(path):
+def catalog(path, recognition_index=None):
     if not path:
         return {}
     approved = workflow.approved_shots(path)
+    known = {e["fact_id"] for e in recognition_index["entries"]} if recognition_index else set()
     result = {}
     for group in workflow.read(path):
         for w in group.get("windows", []):
@@ -120,6 +121,10 @@ def catalog(path):
                            "duty": w.get("duty") or (group.get("duty") if single else ""),
                            "limit": w.get("note", ""), "seconds": min(length, 4),
                            "verified": w.get("evidence_verified") is True and bool(w.get("evidence"))}
+            if recognition_index and w.get("knowledge_sha256") == recognition_index["knowledge_sha256"]:
+                linked = {fid for row in w.get("recognition", []) for fid in row.get("fact_ids", [])}
+                if linked & known:
+                    result[sid]["reviewed_visual_fact_ids"] = sorted(linked & known)
     if not result:
         raise ValueError("镜头库没有已批准的 A/B 窗口")
     return result

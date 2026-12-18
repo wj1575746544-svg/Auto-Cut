@@ -9,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
-from . import b2b_delivery as delivery, b2b_planning as bp, customer_knowledge, workflow
+from . import b2b_delivery as delivery, b2b_planning as bp, customer_knowledge, recognition, workflow
 from .customer_knowledge import key
 from .customer_model import FACTORY_PROFILE, STRING, array, choice, factory_standard, record, run_model, with_standard
 from .shot_rules import needs_proof
@@ -292,7 +292,6 @@ def generate(args):
             raise ValueError("拍摄前模式不使用镜头库，已有镜头请用 footage 或 ongoing")
         styles = bp.reports(args.viral_reports)
         prior = bp.history(args.history)
-        shots = bp.catalog(args.library)
     standard, rules = factory_standard() if factory else (None, "")
     stops = FACTORY_SHORT_STOPS if factory and args.seconds == 15 else [round(stop * args.seconds / STOPS[-1]) for stop in STOPS]
     brief = {"count": args.count, "audiences": audience, "language": args.language, "focus": args.focus,
@@ -311,9 +310,11 @@ def generate(args):
             if not factory:
                 saved = output / knowledge_path
                 workflow.write(saved, knowledge)
+                recognition.save(output, recognition.build(knowledge))
                 digest = sha256(saved.read_bytes()).hexdigest()
         facts = customer_knowledge.confirmed_facts(knowledge)
         if factory:
+            shots = bp.catalog(args.library, recognition.build(knowledge))
             brief.update(mode=mode, market=args.market or "未指定市场，不假定当地法规或采购偏好")
             result = bp.plan(brief, facts, shots, prior, styles, rules, scratch, args.model)
             status = delivery.save_topics(output, knowledge, standard, brief, args.library, shots, prior, styles, result)

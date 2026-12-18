@@ -15,7 +15,7 @@ from PIL import Image
 
 from ._vendor import build_jianying_draft as builder
 from ._vendor.inspect_assets import sha256
-from . import draft_defaults as defaults, narration, presentation
+from . import draft_defaults as defaults, narration, presentation, recognition
 from .media import EXTRA_VIDEO, absolute_path, is_link, material_file, material_root
 from .output_paths import external_output
 
@@ -150,7 +150,7 @@ def observed_rows(assets, reviews, decisions, review_base):
     return result
 
 
-def formal_rows(assets, reviewed, shots, decisions, source_root):
+def formal_rows(assets, reviewed, shots, decisions, source_root, recognition_index=None):
     seen, grouped, duties = set(), {}, {}
     for shot in rows(shots, "shots"):
         aid, sid = (text(shot.get(field), field) for field in ("asset_id", "shot_id"))
@@ -188,6 +188,10 @@ def formal_rows(assets, reviewed, shots, decisions, source_root):
         window = {"in": start, "out": end, "shot_id": sid, "grade": shot["grade"],
                   "description": shot["description"], "duty": shot["duty"],
                   "note": limits, "review_method": shot["review_method"], "evidence": shot.get("evidence")}
+        observations = recognition.observations(shot, recognition_index, window=(start, end))
+        if observations:
+            window["recognition"] = observations
+            window["knowledge_sha256"] = recognition_index["knowledge_sha256"]
         for field in ("scores", "difference", "evidence_verified", "product_complete", "action_end"):
             if field in shot:
                 window[field] = shot[field]
@@ -227,10 +231,15 @@ def export(inventory, review_path, shot_path, decision_path, output, project_typ
             text(row.get("reason"), f"{aid}.reason")
             decisions[aid] = row
     inspections = observed_rows(assets, read(review_path), decisions, review_path.parent)
+    index = snapshot.get("recognition")
+    for row in inspections:
+        if "recognition" in row:
+            samples = row["sample_seconds"] if row["inspection_status"] in OBSERVED else []
+            row["recognition"] = recognition.observations(row, index, samples=samples)
     reviewed = {row["asset_id"] for row in inspections if row["inspection_status"] in OBSERVED}
     usable_reviewed = reviewed - {row["asset_id"] for row in inspections if row.get("excluded")}
     official, duties = formal_rows(assets, usable_reviewed, read(shot_path) if shot_path else [],
-                                   decisions, snapshot.get("root"))
+                                   decisions, snapshot.get("root"), index)
     if not reviewed or project_type == "ads" and not official:
         raise ValueError("launch needs inspected video; ads also needs an approved shot")
     for aid, row in decisions.items():
@@ -240,6 +249,8 @@ def export(inventory, review_path, shot_path, decision_path, output, project_typ
         if asset["kind"] == "video" and aid not in decisions:
             decisions[aid] = {"asset_id": aid, "decision": "pending", "reason": "No source decision supplied"}
     with new_folder(output) as stage:
+        if index:
+            recognition.save(stage, index)
         write(stage / "asset_inventory.json", {"inventory": {"assets": scanned}})
         write(stage / "review_records.json", inspections)
         write(stage / "shot_library.json", list(official.values()))

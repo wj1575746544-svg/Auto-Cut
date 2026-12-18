@@ -3,7 +3,7 @@ from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
 
-from . import b2b_planning as bp, customer_knowledge, shot_rules, workflow
+from . import b2b_planning as bp, customer_knowledge, recognition, shot_rules, workflow
 from .customer_model import factory_standard
 from .draft_defaults import MIN_SHOT_SECONDS, MAX_SHOT_SECONDS
 from math import ceil
@@ -66,6 +66,7 @@ def open_packet(path, stage):
 
 def save_topics(output, knowledge, standard, brief, library, shots, prior, styles, result):
     workflow.write(output / KNOWLEDGE, knowledge)
+    recognition.save(output, recognition.build(knowledge))
     packet = dict(stage="topics", standard=standard, knowledge_sha256=bp.digest(output / KNOWLEDGE),
                   brief=brief, library=str(library) if library else "", shots=shots,
                   library_sha256=bp.digest(library) if library else "", history=prior, styles=styles, **result)

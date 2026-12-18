@@ -8,7 +8,7 @@ Auto-Cut 可以从客户资料生成有原文依据的剪辑脚本，也可以�
 
 首次使用请先[安装](#安装)，再按[快速操作](#快速操作)分步执行。全流程有两次人工确认，分别是选题和文案。
 
-1. **核对事实。** 用 `distill` 从产品手册、规格表等资料提取客户事实，核对原文、适用范围和冲突项。已有 `客户知识.json` 可直接复用。
+1. **核对事实与产品识别线索。** 用 `distill` 核对产品资料，生成 `客户知识.json`、`素材识别指南.md` 和 `素材识别库.json`。按产品确认型号、外观结构、相似款差异、工序和标识，供两轮打标对照。
 2. **确认选题。** `script` 围绕采购角色和买家问题生成目标数量三倍的候选，按六项指标评分、去重。查看评分表，确认本批选题。
 3. **确认文案。** 用 `--approve-topics` 生成六段式双语待审稿，核对证据、口播和画面要求。用 `--approve-scripts` 确认定稿，生成拍摄清单和配镜计划。
 4. **准备镜头。** 按清单集中拍摄或补拍，完成素材初检和逐镜复核，导出正式镜头库。按素材缺口补齐配镜计划。
@@ -46,19 +46,33 @@ py -3.11 -B -m auto_cut doctor
 
 ### 从客户资料生成脚本
 
-**1. 检查环境，提取事实。** 用 `doctor` 核对剪映草稿目录。已有 `客户知识.json` 时跳过 `distill`，在下一步指定现有文件。
+**1. 核对事实，提取产品识别线索。** 用 `doctor` 核对剪映草稿目录。已有 `客户知识.json` 时可跳过 `distill`，把 `$knowledge` 指向现有文件。
 
 ```powershell
 $env:Path = "D:/Auto-Cut-本地/工具/.venv/Scripts;$env:Path"
 $batch = "D:/Auto-Cut-本地/批次01"
 auto-cut doctor
 auto-cut distill "$batch/输入/客户基础信息.csv" "$batch/输入/产品手册.pdf" --output "$batch/客户资料"
+$knowledge = "$batch/客户资料/客户知识.json"
 ```
 
-**2. 生成候选选题。** 核对客户知识中的引文和冲突项后运行。已有正式镜头库时，可在命令末尾加 `--library "$batch/工作台导入/shot_library.json"`。
+打开 `客户资料/素材识别指南.md`，按事实编号回查 `客户知识.json` 的原文引文，核对品名、型号、外观细节、铭牌和工序。程序同步生成 `素材识别库.json`，无需手动维护。旧版知识文件缺少识别线索时，可用原始资料在新目录重跑 `distill`。
+
+- **已有原片**时，先用同一份 `客户知识.json` 盘点素材。把 `$source` 和示例文件名换成已确认的原片目录和文件名。
+- **已有正式镜头库**时，直接进入第 2 步。**先写稿再拍摄**时，等第 5 步补拍后再执行下面的打标流程。
 
 ```powershell
-auto-cut script --knowledge "$batch/客户资料/客户知识.json" --output "$batch/01选题"
+$source = "D:/素材/原片目录"
+auto-cut scan "$source" --knowledge "$knowledge" --output "$batch/采样/初检"
+auto-cut sample "$source/原片.mp4" --source-root "$source" --output "$batch/采样/初检/证据/V001"
+```
+
+逐条取样，查看画面后在 `reviews.json` 记录时间和所见。回看原片，在 `shots.json` 逐镜填写可确认的事实编号，存疑时留空。按[逐镜核对与导出示例](docs/workflow.md#产品识别与逐镜核对)运行 `export`，得到正式镜头库 `shot_library.json`。
+
+**2. 生成候选选题。** 核对引文和冲突项后运行。已有正式镜头库时，在命令末尾加 `--library "$batch/工作台导入/shot_library.json"`，让选题参考已复核的镜头。
+
+```powershell
+auto-cut script --knowledge "$knowledge" --output "$batch/01选题"
 ```
 
 **3. 确认选题后写稿。** 打开 `01选题/候选选题及评分.xlsx`，确认推荐清单后执行。
@@ -101,7 +115,7 @@ auto-cut batch --library "$batch/工作台导入/shot_library.json" --plan "$bat
 
 | 阶段 | 命令与产物 |
 | --- | --- |
-| 盘点 | `auto-cut scan 原片目录 --output "$batch/采样/初检"`，生成带资产 ID、SHA-256、显示方向和音轨信息的清单，以及待判读模板。 |
+| 盘点 | `auto-cut scan 原片目录 --knowledge "$batch/客户资料/客户知识.json" --output "$batch/采样/初检"`，生成资产清单、识别指南和待判读模板。无资料时可省略 `--knowledge`。 |
 | 取样与局部回看 | `auto-cut sample 原片目录/原片.mp4 --source-root 原片目录 --output "$batch/采样/初检/证据/V001"`，生成联系表和时间点。局部复查可用 `--start 2 --end 6 --times 2.1 3.5 5.8`。加 `--scene-threshold 0.35` 可记录候选切点。 |
 | 签入与归档 | 按[两轮打标与交接流程](docs/workflow.md)填写初检与逐镜头记录。用 `archive` 复制明确选择的原始批次。 |
 | 导出工作台资料 | 用 `export` 生成 `工作台导入/`。在工作台建项或更新时选择这一级，并关联原片目录。 |

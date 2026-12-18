@@ -66,7 +66,16 @@ def test(root):
     assert "designated 采样 folder" in cli("scan", raw, "--output", unsorted, ok=False)
     assert "real directory" in cli("scan", raw, "--output", link / "采样" / "初检", ok=False)
     assert not sampling.exists() and not unsorted.exists() and not (outside / "采样").exists()
-    cli("scan", raw, "--output", batch)
+    knowledge = root / "客户知识.json"
+    save(knowledge, {"schema": "auto-cut.customer-knowledge/v1", "gaps": [],
+                     "sources": [{"id": "D01", "filename": "sample.txt"}],
+                     "facts": [{"id": "F001", "category": "产品", "subject": "演示卡", "field": "外观",
+                                "status": "已证实", "values": ["合成色块"],
+                                "evidence": [{"source_id": "D01", "quote": "演示卡带合成色块"}],
+                                "visual_cues": [{"kind": "外观结构", "term": "合成色块"}]}]})
+    cli("scan", raw, "--knowledge", knowledge, "--output", batch)
+    assert (batch / "素材识别指南.md").is_file()
+    assert read(batch / "reviews.template.json")[0]["recognition"] == []
     assert sampling.is_dir()
     inventory = batch / "inventory.json"
     snapshot = read(inventory)
@@ -79,6 +88,7 @@ def test(root):
     incremental = sampling / "补检批次" / "初检"
     cli("scan", raw, "--output", incremental, "--previous", inventory)
     assert read(incremental / "inventory.json")["assets"] == [asset]
+    assert "recognition" not in read(incremental / "inventory.json")
 
     source = Path(asset["source_path"])
     assert "--source-root" in cli("sample", source, "--output", rejected, ok=False)
@@ -112,11 +122,13 @@ def test(root):
         "--output", current, "--project-type", "launch", ok=False)
     assert not current.exists()
     save(reviews, [{"asset_id": aid, "description": "合成色块", "inspection_status": "inspected",
+                    "recognition": [{"time": 0.4, "observed": "可见合成色块"}],
                     "sample_seconds": [frame["requested_seconds"] for frame in evidence["frames"]],
                     "contact_sheet": "证据/contact-sheet.jpg"}])
     common = {"asset_id": aid, "description": "合成色块", "duty": "样板外观",
               "review_status": "approved", "review_method": "已核区间", "limits": "测试画面"}
-    save(shots, [{**common, "shot_id": "S01", "source_in": 0.4, "source_out": 1.7, "grade": "A"},
+    save(shots, [{**common, "shot_id": "S01", "source_in": 0.4, "source_out": 1.7, "grade": "A",
+                  "recognition": [{"time": 0.4, "observed": "可见合成色块", "fact_ids": ["F001"]}]},
                  {**common, "shot_id": "S02", "source_in": 2.0, "source_out": 3.5, "grade": "B"},
                  {**common, "shot_id": "C01", "source_in": 0, "source_out": 0.3, "grade": "C"}])
     save(decisions, [{"asset_id": aid, "decision": "approved", "reason": "两个测试窗口通过"}])
@@ -132,6 +144,10 @@ def test(root):
     result = cli("export", *args, "--output", current, "--project-type", "ads")
     assert result["formal_sources"] == 1 and result["formal_windows"] == 2
     formal, = read(current / "shot_library.json")
+    review = read(current / "review_records.json")[0]["recognition"][0]
+    assert review["suggested_fact_ids"] == ["F001"] and not review["fact_ids"]
+    assert formal["windows"][0]["recognition"][0]["fact_ids"] == ["F001"]
+    assert "recognition" not in formal["windows"][1] and not formal["windows"][0].get("evidence_verified")
     assert formal["shot_id"] == "S01" and [wing["shot_id"] for wing in formal["windows"]] == ["S01", "S02"]
     cli("export", *args, "--output", current, "--project-type", "ads", ok=False)
 
