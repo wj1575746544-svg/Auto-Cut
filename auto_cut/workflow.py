@@ -186,6 +186,7 @@ def formal_rows(assets, reviewed, shots, decisions, source_root):
         if any((w["in"], w["out"]) == (start, end) for w in group["windows"]):
             raise ValueError(f"Reuse the shot_id for identical source windows: {sid}")
         window = {"in": start, "out": end, "shot_id": sid, "grade": shot["grade"],
+                  "description": shot["description"], "duty": shot["duty"],
                   "note": limits, "review_method": shot["review_method"], "evidence": shot.get("evidence")}
         for field in ("scores", "difference", "evidence_verified", "product_complete", "action_end"):
             if field in shot:

@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from . import draft_defaults, media, workflow
+from . import customer_knowledge, customer_scripts, draft_defaults, media, workflow
 
 
 def path(value):
@@ -94,6 +94,36 @@ def parser():
     options = argparse.ArgumentParser(prog="auto-cut", description="Customer scripts, local video tagging, and Jianying drafts")
     commands = options.add_subparsers(required=True, dest="command")
     commands.add_parser("doctor", help="Check FFmpeg and FFprobe").set_defaults(action=doctor)
+    distill = commands.add_parser("distill", help="Extract sourced facts from customer files")
+    distill.add_argument("sources", nargs="+", type=path, help="Customer evidence files")
+    distill.add_argument("--output", required=True, type=Path, help="New directory outside the repository for 客户知识.json")
+    distill.set_defaults(action=customer_knowledge.distill)
+    command = commands.add_parser("script", help="Generate timed video scripts from customer knowledge")
+    command.add_argument("sources", nargs="*", type=path, help="Customer files for the combined workflow")
+    command.add_argument("--knowledge", type=path, help="Existing 客户知识.json from distill")
+    approval = command.add_mutually_exclusive_group()
+    approval.add_argument("--approve-topics", type=path, help="Approve 选题方案.json and write scripts for review")
+    approval.add_argument("--approve-scripts", type=path, help="Approve 待审脚本.json and export the final handoff")
+    command.add_argument("--select", nargs="+", metavar="T001", help="Override the recommended topic IDs in order")
+    command.add_argument("--mode", choices=("preproduction", "footage", "ongoing"),
+                         help="Default uses available history and reviewed footage")
+    command.add_argument("--market", help="Target market for purchasing decisions")
+    command.add_argument("--library", type=path, help="Approved shot_library.json for script planning")
+    command.add_argument("--history", type=path, action="append", default=[], help="Script history or final script JSON")
+    command.add_argument("--viral-reports", type=path, help="Optional local breakdown JSON or directory")
+    command.add_argument("--output", required=True, type=Path, help="New directory outside the repository for scripts")
+    command.add_argument("--reference", type=path, help="Optional old Markdown script with V-numbered audience rows")
+    command.add_argument("--audience", action="append", default=[], help="Required audience, repeat once per audience")
+    command.add_argument("--count", type=int, default=10, help="Number of videos, default 10")
+    command.add_argument("--seconds", type=int, default=21, help="Approximate seconds per video, default 21")
+    command.add_argument("--language", choices=("en", "zh"), default="en", help="Spoken language, default en")
+    command.add_argument("--focus", default="按受众的选型或采购问题组织主题", help="Creative direction")
+    for stage in (distill, command):
+        stage.add_argument("--profile", choices=(customer_scripts.FACTORY_PROFILE, "general"),
+                           default=customer_scripts.FACTORY_PROFILE, help="Writing standard, default factory-b2b")
+        stage.add_argument("--my-wiki", type=path, help="Local My Wiki root for customer document extraction")
+        stage.add_argument("--model", help="Optional model for the signed-in Codex CLI")
+    command.set_defaults(action=customer_scripts.generate)
     command = commands.add_parser("scan", help="Make a read-only media inventory")
     command.add_argument("source", help="Explicit material subfolder for this batch")
     command.add_argument("--output", required=True, help="New output subfolder inside the designated 采样 folder")
